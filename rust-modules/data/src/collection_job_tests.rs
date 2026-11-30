@@ -16,7 +16,7 @@ fn sid() -> ServerId { ServerId::from_raw(3) }
 fn holding() -> ClientKeys { ClientKeys::from_keys([(sid(), KEY)]) }
 
 fn target(rk: &str, tag: i64, name: &str, want: usize) -> CollectionTarget {
-    CollectionTarget { id: CollectionRef { sid: sid(), rk: rk.into(), sec: 1, tag, name: name.into() }, want }
+    CollectionTarget { id: CollectionRef { kind: Default::default(), sid: sid(), rk: rk.into(), sec: 1, tag, name: name.into() }, want }
 }
 
 fn open(store: &mut CollectionStore, rk: &str, keys: &ClientKeys) {

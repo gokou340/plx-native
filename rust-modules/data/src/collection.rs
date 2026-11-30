@@ -373,15 +373,21 @@ impl CollectionState {
                 sec: c.id.sec, tag: c.id.tag, name: c.id.name.clone(),
             });
         }
-        if !c.header_ready { return Some(Work::Header { rk: c.id.rk.clone() }); }
+        let playlist = c.id.is_playlist();
+        let rk = c.id.rk.clone();
+        if !c.header_ready {
+            return Some(if playlist { Work::PlaylistHeader { rk } } else { Work::Header { rk } });
+        }
+        let children = |start: usize| if playlist { Work::PlaylistItems { rk: rk.clone(), start } }
+            else { Work::Children { rk: rk.clone(), start } };
         // A page the screen shows or restores to, read earlier and since evicted: a re-read at its
         // own offset, which the directory's known count makes safe.
         if let Some(page) = c.wanted_pages().into_iter().find(|&p| p < c.read) {
-            return Some(Work::Children { rk: c.id.rk.clone(), start: page * PAGE_SIZE });
+            return Some(children(page * PAGE_SIZE));
         }
         // Otherwise the frontier, in order, while the window needs indices it has not counted.
         if c.more && c.budget > 0 && c.need() > c.shown() {
-            return Some(Work::Children { rk: c.id.rk.clone(), start: c.read * PAGE_SIZE });
+            return Some(children(c.read * PAGE_SIZE));
         }
         None
     }
@@ -520,6 +526,10 @@ enum Work {
     Resolve { sec: i64, tag: i64, name: String },
     Header { rk: String },
     Children { rk: String, start: usize },
+    /// A playlist's own row (`/playlists/{rk}`): the same header, read from the playlist reads.
+    PlaylistHeader { rk: String },
+    /// One window of a playlist's items, in playlist order (`/playlists/{rk}/items`).
+    PlaylistItems { rk: String, start: usize },
 }
 
 /// The one request a [`StoreJob::Collection`](crate::stores::StoreJob::Collection) carries:
@@ -614,6 +624,13 @@ struct Header {
 }
 
 impl Header {
+    /// A playlist's row: its count is `leafCount` (a playlist has no `childCount`), its art the
+    /// server's composite, and it states no member order of its own (it IS its order).
+    fn of_playlist(row: &plx_plex::plex::Metadata) -> Self {
+        Self { title: row.title.clone(), thumb: plx_plex::plex::playlists::composite_path(row),
+            summary: row.summary.clone(), child_count: row.leaf_count.max(0) as usize, subtype: None, order: None }
+    }
+
     fn of(row: &plx_plex::plex::Metadata) -> Self {
         Self { title: row.title.clone(), thumb: row.thumb.clone(), summary: row.summary.clone(),
             child_count: row.child_count.max(0) as usize, subtype: Some(row.subtype.clone()).filter(|s| !s.is_empty()),
@@ -677,17 +694,27 @@ fn run_job(client: &'static plx_plex::plex::Client, sid: ServerId, work: Work) -
             Work::Header { rk } => answered(client.collection(&rk))?.metadata.first()
                 .map_or(Landing::Missing, |row| Landing::Header { rk: None, head: Header::of(row) }),
             Work::Children { rk, start } => {
-                let page = answered(client.collection_children(&rk, start as i64, PAGE_SIZE as i64))?;
-                let total = page.total_size.max(page.size).max(0) as usize;
-                let got = page.metadata.len();
-                let pages = page.metadata.chunks(PAGE_SIZE).map(|rows| rows.iter()
-                    .filter(|row| crate::pms::listable(&row.kind)).map(|row| member(row, sid)).collect())
-                    .collect();
-                Landing::Page { start, got, pages, total }
+                paged(sid, start, answered(client.collection_children(&rk, start as i64, PAGE_SIZE as i64))?)
+            }
+            Work::PlaylistHeader { rk } => answered(client.playlist(&rk))?.metadata.first()
+                .map_or(Landing::Missing, |row| Landing::Header { rk: None, head: Header::of_playlist(row) }),
+            Work::PlaylistItems { rk, start } => {
+                paged(sid, start, answered(client.playlist_items(&rk, start as i64, PAGE_SIZE as i64))?)
             }
         })
     };
     run().unwrap_or_else(|failed| failed)
+}
+
+/// One answered window of members, split into server pages: the landing both a collection's
+/// children and a playlist's items make, so the two lists page, evict and restore identically.
+fn paged(sid: ServerId, start: usize, page: plx_plex::plex::MediaContainer) -> Landing {
+    let total = page.total_size.max(page.size).max(0) as usize;
+    let got = page.metadata.len();
+    let pages = page.metadata.chunks(PAGE_SIZE).map(|rows| rows.iter()
+        .filter(|row| crate::pms::listable(&row.kind)).map(|row| member(row, sid)).collect())
+        .collect();
+    Landing::Page { start, got, pages, total }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -764,7 +791,7 @@ mod tests {
     }
 
     fn set_target(rk: &str, tag: i64, name: &str) -> CollectionTarget {
-        CollectionTarget { id: CollectionRef { sid: ServerId::UNSET, rk: rk.into(), sec: 1, tag,
+        CollectionTarget { id: CollectionRef { kind: Default::default(), sid: ServerId::UNSET, rk: rk.into(), sec: 1, tag,
             name: name.into() }, want: PAGE_SIZE }
     }
 
@@ -880,6 +907,35 @@ mod tests {
         assert!(state.view().current().unwrap().header_ready);
         assert!(!adapter.fetch.busy(), "B's own answer released B's claim");
         join.join().unwrap();
+    }
+
+    /// A playlist opens through the same store and pages the same way; only its reads are the
+    /// playlist ones, and its header takes the count from `leafCount` and the composite as art.
+    #[test]
+    fn a_playlist_reads_its_own_header_and_items_through_the_collection_pager() {
+        let adapter = Arc::new(CollectionAdapter::default());
+        let mut state = CollectionState::default();
+        let target = CollectionTarget {
+            id: CollectionRef::playlist(ServerId::UNSET, "8812", "Road trip"), want: PAGE_SIZE };
+        state.run_bare(&adapter, CollectionCmd::Open { target: target.clone() });
+        assert!(matches!(state.work(), Some(Work::PlaylistHeader { ref rk }) if rk == "8812"));
+        let generation = state.generation();
+        let row = plx_plex::plex::Metadata { rating_key: "8812".into(), kind: "playlist".into(),
+            title: "Road trip".into(), leaf_count: 70, child_count: 0, updated_at: 1_764_500_000,
+            ..Default::default() };
+        let head = Header::of_playlist(&row);
+        assert_eq!((head.child_count, head.thumb.as_str()), (70, "/playlists/8812/composite/1764500000"));
+        adapter.land(generation, Landing::Header { rk: None, head });
+        assert!(state.take_landing_for_test(&adapter));
+        assert!(matches!(state.work(), Some(Work::PlaylistItems { start: 0, .. })));
+        let page = (0..PAGE_SIZE).map(|i| PmsMovie { rk: i.to_string(), ..Default::default() }).collect();
+        adapter.land(generation, Landing::Page { start: 0, got: PAGE_SIZE, pages: vec![page], total: 70 });
+        assert!(state.take_landing_for_test(&adapter));
+        let mut more = target;
+        more.want = 2 * PAGE_SIZE;
+        state.run_bare(&adapter, CollectionCmd::Open { target: more });
+        assert!(matches!(state.work(), Some(Work::PlaylistItems { start, .. }) if start == PAGE_SIZE),
+            "the next page is a playlist read too, never a collection one");
     }
 
     #[test]

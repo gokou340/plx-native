@@ -939,7 +939,7 @@ fn track_memory_is_read_only_for_the_seated_profile() {
 // ---- W4: fresh_play ----------------------------------------------------------------------------
 
 fn request(sid: ServerId, preview: bool) -> PlaybackRequest {
-    PlaybackRequest {
+    PlaybackRequest { playlist: None,
         sid,
         rk: "rk-ep".into(),
         part: "/library/parts/1/1/file.mkv".into(),
@@ -1421,7 +1421,7 @@ fn a_pick_on_one_episode_is_what_the_next_episode_resolves_to() {
     let resolve_episode = |ps: &mut PlaybackSession, rk: &str, part: &str, audio: Vec<plx_data::metadata::Stream>,
                            subs: Vec<plx_data::metadata::Stream>, mode: DirectPlayMode| {
         reset_track_selection(ps, sid, rk, None);
-        let launch = PlaybackRequest { rk: rk.into(), part: part.into(), ..request(sid, false) };
+        let launch = PlaybackRequest { playlist: None, rk: rk.into(), part: part.into(), ..request(sid, false) };
         let mut env = request_env(ps, view, &launch, None);
         env.direct_play_mode = mode;
         env.cached_item = Some(plx_data::metadata::PlayingItem {

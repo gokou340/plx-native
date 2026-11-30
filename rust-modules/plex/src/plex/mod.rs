@@ -33,6 +33,8 @@ mod servers;
 mod hubs;
 mod library;
 pub mod collections;
+/// Video playlists: the listing, one playlist's header and its items. Read-only.
+pub mod playlists;
 /// Live TV reads: DVRs, their guide lineups and what is airing now. `docs/pms-api.md` §10.
 pub mod livetv;
 /// Agent-backed subtitle search & download. `docs/pms-api.md` §8 is the verified contract; the

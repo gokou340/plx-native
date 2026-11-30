@@ -2212,6 +2212,24 @@ impl Bridge<'_> {
         changed
     }
 
+    /// Run one Playlists-tab command with the clients the registry holds now.
+    pub(crate) fn playlists_run(&mut self, cmd: plx_data::stores::playlists::PlaylistsCmd) -> bool {
+        super::adapters::stores::refill_client_keys(&mut self.retained.client_keys);
+        self.stores.playlists_run(cmd, &self.retained.client_keys)
+    }
+
+    /// Pump the Playlists store and start the read it emitted, in the same call.
+    pub(crate) fn playlists_pump(&mut self) -> bool {
+        super::adapters::stores::refill_client_keys(&mut self.retained.client_keys);
+        let changed = self.stores.playlists_pump(&self.retained.client_keys);
+        self.start_store_jobs_of(StoreId::Playlists);
+        changed
+    }
+
+    pub(crate) fn playlists_view(&self) -> plx_data::playlists::PlaylistsView<'_> {
+        self.stores.playlists_view()
+    }
+
     /// Read the complete tunable lineup from this Bridge's store, including off-page refreshes.
     pub(crate) fn livetv_view(&self) -> plx_data::livetv::LiveTvView<'_> {
         self.stores.livetv_view()

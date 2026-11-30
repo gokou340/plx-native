@@ -20,25 +20,47 @@ pub struct CollectionRef {
     pub sec: i64,
     pub tag: i64,
     pub name: String,
+    /// Which listing `rk` names: a library collection, or a playlist read through the same paged
+    /// page ([`CollectionRef::playlist`]). The two id spaces never compare equal.
+    pub kind: CollectionKind,
+}
+
+/// What a [`CollectionRef`] lists. A playlist is a server-ordered list of items exactly as a
+/// collection is, so it shares the collection page and store; only the reads differ
+/// (`/playlists/{rk}` and its `/items`, `playlists.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CollectionKind {
+    #[default]
+    Collection,
+    Playlist,
 }
 
 impl CollectionRef {
     /// A link that knows the collection's ratingKey (a promoted shelf, a library tile).
     pub fn by_rk(sid: ServerId, rk: &str, sec: i64, name: &str) -> Self {
-        Self { sid, rk: rk.to_owned(), sec, tag: 0, name: name.to_owned() }
+        Self { sid, rk: rk.to_owned(), sec, tag: 0, name: name.to_owned(), kind: CollectionKind::Collection }
+    }
+
+    /// A playlist, by its ratingKey. It has no section and no tag: playlists are server-wide.
+    pub fn playlist(sid: ServerId, rk: &str, name: &str) -> Self {
+        Self { sid, rk: rk.to_owned(), sec: 0, tag: 0, name: name.to_owned(), kind: CollectionKind::Playlist }
+    }
+
+    pub fn is_playlist(&self) -> bool {
+        self.kind == CollectionKind::Playlist
     }
 
     /// A link that knows only the collection's tag id within a section (a member's
     /// `collection.related` hub, a tag-shaped search hit).
     pub fn by_tag(sid: ServerId, sec: i64, tag: i64, name: &str) -> Self {
-        Self { sid, rk: String::new(), sec, tag, name: name.to_owned() }
+        Self { sid, rk: String::new(), sec, tag, name: name.to_owned(), kind: CollectionKind::Collection }
     }
 
     /// THE collection identity rule. Two ratingKeys compare when both sides carry one; otherwise
     /// the server, section and a non-zero tag id must all agree. A ratingKey is never compared
     /// with a tag id, and a zero tag names nothing.
     pub fn same_collection(&self, other: &Self) -> bool {
-        if self.sid != other.sid {
+        if self.sid != other.sid || self.kind != other.kind {
             return false;
         }
         if !self.rk.is_empty() && !other.rk.is_empty() {
@@ -139,7 +161,9 @@ impl Client {
         self.collection_get(&path)
     }
 
-    fn collection_get(&self, path: &str) -> CollectionOutcome {
+    /// One JSON read reduced to a [`CollectionOutcome`]. Shared with the playlist reads
+    /// (`playlists.rs`), which keep the same three server answers apart.
+    pub(super) fn collection_get(&self, path: &str) -> CollectionOutcome {
         match self.get_json_status(path) {
             JsonStatusOutcome::Transport => CollectionOutcome::Transport,
             JsonStatusOutcome::Response {
@@ -397,7 +421,8 @@ mod tests {
     #[test]
     fn collection_identity_never_compares_a_tag_with_a_rating_key() {
         let sid = ServerId::from_raw(2);
-        let at = |rk: &str, tag| CollectionRef { sid, rk: rk.into(), sec: 4, tag, name: "A".into() };
+        let at = |rk: &str, tag| CollectionRef { sid, rk: rk.into(), sec: 4, tag, name: "A".into(),
+            kind: CollectionKind::Collection };
         assert!(at("50077", 77).same_collection(&at("50077", 99)),
             "two resolved identities compare their ratingKey");
         assert!(!at("50077", 77).same_collection(&at("50078", 77)),
@@ -412,6 +437,17 @@ mod tests {
         assert!(!at("50077", 0).same_collection(&CollectionRef { sid: ServerId::from_raw(5), ..at("50077", 0) }),
             "another server's collection is another collection");
         assert!(at("", 0).is_identityless() && !at("", 7).is_identityless() && !at("1", 0).is_identityless());
+    }
+
+    #[test]
+    fn a_playlist_never_compares_equal_to_a_collection_with_the_same_key() {
+        let sid = ServerId::from_raw(2);
+        let playlist = CollectionRef::playlist(sid, "8812", "Road trip");
+        assert!(playlist.is_playlist() && !CollectionRef::by_rk(sid, "8812", 4, "x").is_playlist());
+        assert!(playlist.same_collection(&CollectionRef::playlist(sid, "8812", "Renamed")));
+        assert!(!playlist.same_collection(&CollectionRef::by_rk(sid, "8812", 0, "Road trip")),
+            "a playlist and a collection are different id spaces");
+        assert!(!playlist.is_identityless());
     }
 
     #[test]

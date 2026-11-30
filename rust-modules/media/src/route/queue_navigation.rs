@@ -20,6 +20,8 @@ pub struct QueueContinuation {
     /// next): the window re-read waits for these to land, so the rows it reads carry the position
     /// that stop reported. `0` for a continuation built from rows alone.
     stop: u64,
+    /// The queue is a playlist's, so its Up Next may be any video row, as when it was created.
+    playlist: bool,
 }
 
 impl QueueContinuation {
@@ -38,7 +40,7 @@ impl QueueContinuation {
 
     pub(super) fn from_queue(id: String, rows: Vec<QueueRow>, target: &QueueRow) -> Option<Self> {
         let selected = Self::select(&id, &rows, target)?;
-        Some(Self { id, rows: Arc::new(rows), selected, stop: 0 })
+        Some(Self { id, rows: Arc::new(rows), selected, stop: 0, playlist: false })
     }
 
     /// This continuation, its window re-read set to wait for the stops announced up to `stop`.
@@ -63,6 +65,7 @@ impl QueueContinuation {
                 rows: Arc::new(rows.to_vec()),
                 selected,
                 stop: super::decision::timeline_stops_announced(),
+                playlist: super::decision::queue_is_playlist(ps),
             })
         })
     }
@@ -73,7 +76,7 @@ impl QueueContinuation {
 
     fn with_window(&self, rows: Vec<QueueRow>) -> Self {
         Self::from_queue(self.id.clone(), rows, &self.rows[self.selected])
-            .map(|window| Self { stop: self.stop, ..window })
+            .map(|window| Self { stop: self.stop, playlist: self.playlist, ..window })
             .unwrap_or_else(|| self.clone())
     }
 
@@ -104,9 +107,10 @@ impl QueueContinuation {
             up_next: self
                 .rows
                 .get(self.selected + 1)
-                .and_then(super::plan::up_next_of),
+                .and_then(|row| super::plan::up_next_of_queue(row, self.playlist)),
             rows: self.rows.as_ref().clone(),
             machine_id: String::new(),
+            playlist: self.playlist,
         }
     }
 }

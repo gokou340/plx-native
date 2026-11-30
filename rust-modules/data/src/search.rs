@@ -285,7 +285,7 @@ impl CollectionHit {
     pub fn route(&self) -> Option<crate::stores::ContentArg> {
         let by_tag = self.tag > 0 && self.item.sec > 0;
         (!self.item.rk.is_empty() || by_tag).then(|| crate::stores::ContentArg::Collection(
-            plx_plex::plex::collections::CollectionRef {
+            plx_plex::plex::collections::CollectionRef { kind: Default::default(),
                 sid: self.item.sid,
                 rk: self.item.rk.clone(),
                 sec: self.item.sec,

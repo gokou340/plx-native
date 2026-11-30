@@ -3506,7 +3506,7 @@ mod arg_tests {
     #[test]
     fn collection_content_arg_has_the_pinned_canonical_field_order() {
         let sid = plx_plex::plex::ServerId::from_raw(7);
-        let arg = ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
+        let arg = ContentArg::Collection(plx_plex::plex::collections::CollectionRef { kind: Default::default(),
             sid, rk: "50077".into(), sec: 8, tag: 77, name: "Fixture".into(),
         });
         let mut expected = Canon::new();
@@ -3517,7 +3517,7 @@ mod arg_tests {
     #[test]
     fn collection_identity_never_compares_a_tag_with_a_rating_key() {
         let sid = plx_plex::plex::ServerId::from_raw(2);
-        let by_rk = |rk: &str, tag| ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
+        let by_rk = |rk: &str, tag| ContentArg::Collection(plx_plex::plex::collections::CollectionRef { kind: Default::default(),
             sid, rk: rk.into(), sec: 4, tag, name: "A".into(),
         });
         // The rule itself is `CollectionRef::same_collection`'s (graded in `plex::collections`);
@@ -3543,10 +3543,10 @@ mod arg_tests {
 
     #[test]
     fn collection_is_its_own_page_identity() {
-        let a = AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
+        let a = AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef { kind: Default::default(),
             sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 1, name: "A".into(),
         }));
-        let b = AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef {
+        let b = AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef { kind: Default::default(),
             sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 9, name: "Renamed".into(),
         }));
         assert_eq!(a.id(), ScreenId(23));

@@ -386,6 +386,7 @@ impl StoreRunner {
             StoreJob::WatchlistWrite(job, port) => self.start_watchlist_write(job, port),
             StoreJob::Detail(job, port) => self.start_detail(job, port),
             StoreJob::Collection(job, port) => self.start_collection(job, port),
+            StoreJob::Playlists(job, port) => self.start_playlists(job, port),
             StoreJob::LiveTv(job, port) => self.start_livetv(job, port),
             StoreJob::Person(job, port) => self.start_person(job, port),
             StoreJob::Hubs(job, port) => self.start_hubs(job, port),
@@ -446,6 +447,7 @@ impl StoreRunner {
                 | StoreJob::WatchlistWrite(..) | StoreJob::WatchlistResolve(..)
                 | StoreJob::Detail(..)
                 | StoreJob::Collection(..)
+                    | StoreJob::Playlists(..)
                 | StoreJob::LiveTv(..)
                 | StoreJob::Person(..)
                 | StoreJob::Catalog(..)
@@ -548,6 +550,7 @@ impl StoreRunner {
                     | StoreJob::WatchlistWrite(..)
                     | StoreJob::WatchlistResolve(..)
                     | StoreJob::Collection(..)
+                    | StoreJob::Playlists(..)
                     | StoreJob::LiveTv(..)
                     | StoreJob::Person(..)
                     | StoreJob::Hubs(..)
@@ -621,6 +624,36 @@ impl StoreRunner {
             #[cfg(test)]
             Self::Held { parked: held, .. } => {
                 held.push(StoreJob::Collection(job, port));
+                true
+            }
+        }
+    }
+
+    /// A Playlists-tab read: never on the tape (`Admission::Direct`), so the launch is the whole
+    /// decision. A refusal hands the listing's claim back and the next pump asks again.
+    fn start_playlists(&mut self, job: Job<plx_data::playlists::PlaylistsReq>, port: plx_data::playlists::PlaylistsPort) {
+        let addr = job.addr;
+        let refusal = port.clone();
+        if !self.launch_playlists(job, port) {
+            refusal.refused(addr);
+        }
+    }
+
+    /// Start the read on a worker, if the registry still holds the client the step decided on.
+    fn launch_playlists(&mut self, job: Job<plx_data::playlists::PlaylistsReq>,
+                        port: plx_data::playlists::PlaylistsPort) -> bool {
+        let (sid, key) = job.req.server();
+        let Some(client) = resolve(sid, key) else { return false };
+        match self {
+            Self::Live => {
+                let Job { addr, req } = job;
+                plx_base::task::spawn_small("playlists", move || {
+                    plx_data::playlists::finish_playlists_job(&port, addr, client, req);
+                })
+            }
+            #[cfg(test)]
+            Self::Held { parked: held, .. } => {
+                held.push(StoreJob::Playlists(job, port));
                 true
             }
         }
@@ -1356,6 +1389,13 @@ fn start_watchlist_stream(&mut self, job: StoreJob) {
                         None => port.refused(job.addr),
                     }
                 }
+                StoreJob::Playlists(job, port) => {
+                    let (sid, key) = job.req.server();
+                    match resolve(sid, key) {
+                        Some(client) => plx_data::playlists::finish_playlists_job(&port, job.addr, client, job.req),
+                        None => port.refused(job.addr),
+                    }
+                }
                 StoreJob::Person(job, port) => {
                     // As above, for a local job; the two plex.tv reads name no client.
                     match person_client(&job.req) {
@@ -1637,7 +1677,7 @@ mod tests {
         let sid = plx_plex::plex::register_for_test("runner", "127.0.0.1", 9, "t", "cid");
         let keys = registry_keys();
         let mut store = CollectionStore::default();
-        let id = CollectionRef { sid, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into() };
+        let id = CollectionRef { kind: Default::default(), sid, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into() };
         assert!(store.run(CollectionCmd::Open { target: CollectionTarget { id, want: PAGE_SIZE } }, &keys));
         store.pump(plx_machine::landgate::fixture_gate(), &keys);
         let mut jobs = store.take_jobs();

@@ -1843,7 +1843,7 @@ impl PickRig {
 
     /// The request in force for item `rk` (the one `request_play` publishes before its resolve).
     fn request(&self, rk: &str) -> PlaybackRequest {
-        PlaybackRequest {
+        PlaybackRequest { playlist: None,
             sid: self.sid, rk: rk.into(), part: "/library/parts/9001/1/file.mkv".into(), vcodec: "h264".into(),
             acodec: "ac3".into(), title: "Film".into(), ctx: String::new(), preview: false, live: None, version: None,
             show_rk: String::new(),
@@ -1877,7 +1877,7 @@ fn a_refused_plan_keeps_the_pick_and_the_started_one_spends_it() {
     assert!(rig.land(refused).is_none(), "a refused plan has no start to wait for");
     spend_confirmed_picks(&mut rig.ps, &mut rig.store);
     assert_eq!(rig.picks(), [off], "a refused first attempt spent nothing");
-    rig.ps.request = Some(PlaybackRequest {
+    rig.ps.request = Some(PlaybackRequest { playlist: None,
         sid: rig.sid, rk: "m1".into(), part: "/library/parts/9001/1/file.mkv".into(), vcodec: "h264".into(),
         acodec: "ac3".into(), title: "Film".into(), ctx: String::new(), preview: true, live: None, version: None,
         show_rk: String::new(),

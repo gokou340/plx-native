@@ -125,6 +125,44 @@ impl Client {
         ))
     }
 
+    /// POST /playQueues for a whole PLAYLIST: the Playlist page's Play and Shuffle, and an item
+    /// picked on that page (`start_rk`: the item to start on, empty for "from the top").
+    ///
+    /// The queue is the server's: `shuffle` asks it to order the playlist randomly, so the client
+    /// never reorders rows itself, and the rows it answers are every item `route` needs to start
+    /// any of them (part, codecs, resume point), exactly as for a show's queue.
+    ///
+    /// Two request shapes, both from the bundled spec and neither yet recorded against a live
+    /// server in `docs/pms-api.md`: `playlistID={rk}` first ([`playlist_queue_query`]), then, if
+    /// that is refused, the `uri` form naming the playlist's items
+    /// ([`playlist_queue_uri_query`]). Best-effort like [`Self::create_play_queue`]: `None` when
+    /// both fail, and the caller shows the start failure rather than playing a lone item.
+    ///
+    /// The answer is NOT checked for selecting `start_rk`: a server that ignored `key` starts the
+    /// queue at the top, and the caller still finds `start_rk` among the rows and starts it in
+    /// place ([`PlayQueueResult::row_of`]).
+    pub fn create_playlist_queue(
+        &self,
+        machine_id: &str,
+        playlist_rk: &str,
+        shuffle: bool,
+        start_rk: &str,
+        session: &str,
+    ) -> Option<PlayQueueResult> {
+        let by_id = self.playback_identity(playlist_queue_query(playlist_rk, shuffle, start_rk, session));
+        let mc = match self.post_json(&by_id.build()) {
+            Some(mc) => mc,
+            None if !machine_id.is_empty() => {
+                let by_uri = self.playback_identity(playlist_queue_uri_query(
+                    machine_id, playlist_rk, shuffle, start_rk, session,
+                ));
+                self.post_json(&by_uri.build())?
+            }
+            None => return None,
+        };
+        Some(self.complete_before(PlayQueueResult::of_selected(mc, self.id())))
+    }
+
     /// A queue the server says has rows before the selected one, but whose answer OPENS on the
     /// selected row (a window that starts where playback does), is read again around its selected
     /// item with the existing window read ([`Client::play_queue_window`]), so Previous is not lost
@@ -158,6 +196,41 @@ fn show_queue_query(machine_id: &str, show_rk: &str, rating_key: &str, session: 
         .str("uri", &item_uri(machine_id, show_rk))
         .str("key", &format!("/library/metadata/{rating_key}"))
         .int("shuffle", 0)
+        .int("repeat", 0)
+        .str("X-Plex-Session-Identifier", session)
+}
+
+/// The `POST /playQueues` that plays a playlist by its id (`playlistID`, `docs/plex-openapi.json`).
+/// `start_rk` non-empty names the item to start on as the `key`; `shuffle` is the server's.
+/// No `continuous`: the queue already IS the playlist. Its own function so the wire shape is
+/// graded without a server.
+fn playlist_queue_query(playlist_rk: &str, shuffle: bool, start_rk: &str, session: &str) -> QueryBuilder {
+    let q = QueryBuilder::new("/playQueues")
+        .str("type", "video")
+        .str("playlistID", playlist_rk);
+    playlist_queue_tail(q, shuffle, start_rk, session)
+}
+
+/// The fallback shape: the playlist's items as the `uri`, the form a library item takes.
+fn playlist_queue_uri_query(
+    machine_id: &str,
+    playlist_rk: &str,
+    shuffle: bool,
+    start_rk: &str,
+    session: &str,
+) -> QueryBuilder {
+    let uri = format!("server://{machine_id}/com.plexapp.plugins.library/playlists/{playlist_rk}/items");
+    let q = QueryBuilder::new("/playQueues").str("type", "video").str("uri", &uri);
+    playlist_queue_tail(q, shuffle, start_rk, session)
+}
+
+fn playlist_queue_tail(q: QueryBuilder, shuffle: bool, start_rk: &str, session: &str) -> QueryBuilder {
+    let q = if start_rk.is_empty() {
+        q
+    } else {
+        q.str("key", &format!("/library/metadata/{start_rk}"))
+    };
+    q.int("shuffle", i64::from(shuffle))
         .int("repeat", 0)
         .str("X-Plex-Session-Identifier", session)
 }
@@ -390,6 +463,52 @@ mod tests {
             .build();
         assert!(episode.contains("metadata%2F102") && !episode.contains("key="), "{episode}");
         assert!(episode.contains("continuous=1"), "{episode}");
+    }
+
+    /// **The wire shape of a playlist's queue**: the playlist by `playlistID`, no `continuous`,
+    /// `shuffle` as asked, and the picked item as the `key` only when there is one. The fallback
+    /// names the playlist's items as the `uri`.
+    #[test]
+    fn a_playlists_queue_is_asked_by_playlist_id_with_an_optional_start_key() {
+        let play = playlist_queue_query("8812", false, "", "sess").build();
+        assert!(play.starts_with("/playQueues?"), "{play}");
+        assert!(play.contains("type=video"), "{play}");
+        assert!(play.contains("playlistID=8812"), "{play}");
+        assert!(play.contains("shuffle=0"), "{play}");
+        assert!(!play.contains("key="), "Play starts at the top: {play}");
+        assert!(!play.contains("continuous"), "{play}");
+        let shuffled = playlist_queue_query("8812", true, "", "sess").build();
+        assert!(shuffled.contains("shuffle=1"), "{shuffled}");
+        let picked = playlist_queue_query("8812", false, "205", "sess").build();
+        assert!(picked.contains("key=%2Flibrary%2Fmetadata%2F205"), "{picked}");
+        let by_uri = playlist_queue_uri_query("machine", "8812", false, "", "sess").build();
+        assert!(
+            by_uri.contains("uri=server%3A%2F%2Fmachine%2Fcom.plexapp.plugins.library%2Fplaylists%2F8812%2Fitems"),
+            "{by_uri}"
+        );
+        assert!(!by_uri.contains("playlistID"), "{by_uri}");
+    }
+
+    /// A shuffled playlist answers with its selected row in the middle: the selected row is the
+    /// one carrying `playQueueSelectedItemID`, the next row is Up Next's, and a picked item is
+    /// found by its key even when the server selected another.
+    #[test]
+    fn a_playlist_queue_selects_the_servers_row_and_finds_a_picked_item() {
+        let mc = serde_json::from_slice::<super::super::models::Envelope>(br#"{"MediaContainer":{
+            "playQueueID":55,"playQueueSelectedItemID":9002,"playQueueSelectedItemOffset":1,"playQueueTotalCount":3,
+            "Metadata":[
+              {"playQueueItemID":9001,"ratingKey":"301","type":"movie","title":"A"},
+              {"playQueueItemID":9002,"ratingKey":"302","type":"movie","title":"B"},
+              {"playQueueItemID":9003,"ratingKey":"303","type":"episode","title":"C"}]}}"#)
+            .expect("queue fixture")
+            .media_container;
+        let q = PlayQueueResult::of_selected(mc, crate::plex::ServerId::UNSET);
+        assert_eq!(q.id, 55);
+        assert_eq!(q.selected_row().map(|r| r.rk.as_str()), Some("302"));
+        assert_eq!(q.next.as_ref().map(|r| r.rk.as_str()), Some("303"));
+        assert_eq!(q.remaining, 1);
+        assert_eq!(q.row_of("301").map(|r| r.item_id), Some(9001));
+        assert!(q.row_of("999").is_none());
     }
 
     /// A queue body whose selected row (`playQueueSelectedItemID`) is `selected` of rows
@@ -746,6 +865,32 @@ impl PlayQueueResult {
 
     /// The WHOLE response→result mapping, kept out of `create_play_queue` so the host tests grade
     /// the code that ships instead of a copy of it (only the request build is left up there).
+    /// A queue the caller did not key on a known item (a playlist, possibly shuffled): the
+    /// selected row is whichever row carries `playQueueSelectedItemID`, else the first row.
+    fn of_selected(mc: super::models::MediaContainer, sid: super::ServerId) -> PlayQueueResult {
+        let selected = mc.play_queue_selected_item_id;
+        let rk = mc
+            .metadata
+            .iter()
+            .find(|m| selected != 0 && m.play_queue_item_id == selected)
+            .or_else(|| mc.metadata.first())
+            .map(|m| m.rating_key.clone())
+            .unwrap_or_default();
+        Self::of(mc, sid, &rk)
+    }
+
+    /// The row this queue selected (the one the server will report as playing), if the answer
+    /// holds it.
+    pub fn selected_row(&self) -> Option<&QueueRow> {
+        self.items.iter().find(|row| row.item_id != 0 && row.item_id == self.selected_item_id)
+    }
+
+    /// The first row of `rk` in this queue: how an item picked on the Playlist page is found when
+    /// the server started the queue somewhere else.
+    pub fn row_of(&self, rk: &str) -> Option<&QueueRow> {
+        self.items.iter().find(|row| row.rk == rk)
+    }
+
     fn of(
         mc: super::models::MediaContainer,
         sid: super::ServerId,

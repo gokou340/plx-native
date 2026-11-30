@@ -71,6 +71,7 @@ pub mod notify_job;
 pub mod notify_map;
 pub mod person;
 pub mod collection;
+pub mod playlists;
 pub mod livetv;
 pub(crate) mod deck;
 pub(crate) mod deck_group;
@@ -106,6 +107,8 @@ pub struct Stores {
     pub watchlist: watchlist::WatchlistStore,
     /// The catalog page's discover record (`crate::catalog`). Appended last, like its `StoreId`.
     pub catalog: catalog::CatalogStore,
+    /// The Playlists tab's listing (`crate::playlists`). Appended last, like its `StoreId`.
+    pub playlists: playlists::PlaylistsStore,
     /// The PMS notification feed's owner. Ships on for owned servers (`notify::NOTIFY_ENABLED`); no `StoreId`, no
     /// `StoreCmd`: the application pumps it and tells it the lifecycle (`Bridge::notify_*`).
     pub notify: notify::NotifyStore,
@@ -138,6 +141,7 @@ impl Default for Stores {
             viewstate: std::cell::RefCell::new(viewstate::ViewStateStore::default()),
             reconcile: viewreconcile::ViewReconcileStore::default(),
             watchlist: watchlist::WatchlistStore::default(),
+            playlists: playlists::PlaylistsStore::default(),
             catalog: catalog::CatalogStore::default(),
             notify: notify::NotifyStore::default(),
             notify_map: Default::default(),
@@ -246,6 +250,23 @@ pub fn person_run(&mut self, cmd: person::PersonCmd, input: &crate::person::Pers
         self.collection.view()
     }
 
+    /// Run one Playlists command; `keys` is the registry's answer as of this call.
+    pub fn playlists_run(&mut self, cmd: playlists::PlaylistsCmd, keys: &plx_plex::plex::ClientKeys) -> bool {
+        let _step = plx_base::step::StepScope::enter();
+        self.playlists.run(cmd, keys)
+    }
+
+    /// Pump the Playlists store. Like [`Stores::collection_pump`], it does NOT start the read it
+    /// emitted: the one production caller (`Bridge::playlists_pump`) drains in the same call.
+    pub fn playlists_pump(&mut self, keys: &plx_plex::plex::ClientKeys) -> bool {
+        let _step = plx_base::step::StepScope::enter();
+        self.playlists.pump(&self.landgate, keys)
+    }
+
+    pub fn playlists_view(&self) -> crate::playlists::PlaylistsView<'_> {
+        self.playlists.view()
+    }
+
     pub fn livetv_run(&mut self, cmd: livetv::LiveTvCmd, input: &livetv::LiveTvInput<'_>) -> bool {
         self.livetv.run(cmd, &self.landgate, input)
     }
@@ -323,6 +344,7 @@ pub fn person_pump(&mut self, input: &crate::person::PersonInput<'_>) -> bool {
             StoreId::Watchlist => self.watchlist.take_jobs(),
             StoreId::Metadata => self.metadata.take_jobs(),
             StoreId::Collection => self.collection.take_jobs(),
+            StoreId::Playlists => self.playlists.take_jobs(),
             StoreId::Person => self.person.take_jobs(),
             StoreId::Catalog => self.catalog.take_jobs(),
             StoreId::SubtitleSearch => self.subtitle_search.take_jobs(),
@@ -349,6 +371,7 @@ pub fn person_pump(&mut self, input: &crate::person::PersonInput<'_>) -> bool {
             StoreId::Watchlist => self.watchlist.has_jobs(),
             StoreId::Metadata => self.metadata.has_jobs(),
             StoreId::Collection => self.collection.has_jobs(),
+            StoreId::Playlists => self.playlists.has_jobs(),
             StoreId::Person => self.person.has_jobs(),
             StoreId::Catalog => self.catalog.has_jobs(),
             StoreId::SubtitleSearch => self.subtitle_search.has_jobs(),
@@ -714,6 +737,7 @@ pub fn person_pump(&mut self, input: &crate::person::PersonInput<'_>) -> bool {
             StoreId::ViewReconcile => self.reconcile.gen(),
             StoreId::Watchlist => self.watchlist.gen(),
             StoreId::Catalog => self.catalog.gen(),
+            StoreId::Playlists => self.playlists.gen(),
             // A landing gate slot only: the stop mailbox is not a store and has no generation.
             StoreId::ViewStop | StoreId::Notify => 0,
         }
@@ -757,6 +781,9 @@ pub fn person_pump(&mut self, input: &crate::person::PersonInput<'_>) -> bool {
         if let Some(generation) = self.livetv.take_notice() {
             notices.push((StoreId::LiveTv, generation));
         }
+        if let Some(generation) = self.playlists.take_notice() {
+            notices.push((StoreId::Playlists, generation));
+        }
         notices
     }
 }
@@ -788,6 +815,8 @@ pub enum StoreId {
     Notify,
     /// Independent DVR lineup and guide; appended without moving recorded ordinals.
     LiveTv,
+    /// The Playlists tab's listing (`crate::playlists`); appended without moving recorded ordinals.
+    Playlists,
 }
 
 /// Route-scoped background work, distinct from a user command. Polling an idle store must not
@@ -834,6 +863,9 @@ pub enum StoreJob {
     /// One collection page request (resolve, header or children), emitted by the Collection pump
     /// and addressed by the listing's generation. One is out at a time.
     Collection(plx_machine::job::Job<crate::collection::CollectionReq>, crate::collection::CollectionPort),
+    /// One read of one server's video playlists, emitted by the Playlists pump and addressed by the
+    /// listing's generation. One is out at a time; servers are read in turn. Not on the tape.
+    Playlists(plx_machine::job::Job<crate::playlists::PlaylistsReq>, crate::playlists::PlaylistsPort),
     /// One person fetch (a plex.tv read, or a read of one registered server), emitted by the Person
     /// pump in ascending slot order. Several are out at once (the fan-out), each answering into its
     /// own mailbox slot.
@@ -953,6 +985,9 @@ impl StoreJob {
             | Self::WatchlistList(..) | Self::WatchlistRematch(..) | Self::WatchlistDelta(..)
             | Self::WatchlistResolve(..) | Self::WatchlistWrite(..) | Self::NotifyStream(..)
             | Self::Catalog(..)
+            // The Playlists tab is never entered in a controlled run (no encoder arm sends its
+            // commands), so the launch is the whole decision, as for the Watchlist reads above.
+            | Self::Playlists(..)
             | Self::SubtitleSearch(..)
             | Self::ViewReconcile(..)
             | Self::Search(..)
@@ -973,6 +1008,7 @@ impl StoreJob {
         match self {
             Self::Detail(..) | Self::MetaSeason(..) | Self::MetaEpisodes(..) | Self::MetaRelated(..) | Self::MetaAltSources(..) => StoreId::Metadata,
             Self::Collection(..) => StoreId::Collection,
+            Self::Playlists(..) => StoreId::Playlists,
             Self::LiveTv(..) => StoreId::LiveTv,
             Self::Person(..) => StoreId::Person,
             Self::NotifyStream(..) => StoreId::Notify,
@@ -990,7 +1026,7 @@ impl StoreJob {
 }
 
 impl StoreId {
-    pub const ALL: [StoreId; 14] = [
+    pub const ALL: [StoreId; 15] = [
         StoreId::Browse,
         StoreId::Hubs,
         StoreId::Metadata,
@@ -1005,6 +1041,7 @@ impl StoreId {
         StoreId::Catalog,
         StoreId::Notify,
         StoreId::LiveTv,
+        StoreId::Playlists,
     ];
 
     /// The library's ordinal for this store (spec §5.1: the library never names `StoreId`).
@@ -1032,6 +1069,7 @@ impl StoreId {
             StoreId::Catalog => "catalog",
             StoreId::Notify => "notify",
             StoreId::LiveTv => "livetv",
+            StoreId::Playlists => "playlists",
         }
     }
 }
@@ -1529,7 +1567,9 @@ mod tests {
         assert_eq!(StoreId::Notify.name(), "notify");
         assert_eq!(StoreId::LiveTv.ord(), StoreOrd(13));
         assert_eq!(StoreId::LiveTv.name(), "livetv");
-        assert_eq!(StoreId::from_ord(StoreOrd(14)), None);
+        assert_eq!(StoreId::Playlists.ord(), StoreOrd(14));
+        assert_eq!(StoreId::Playlists.name(), "playlists");
+        assert_eq!(StoreId::from_ord(StoreOrd(15)), None);
         let original = ["browse", "hubs", "metadata", "search", "person", "viewstate",
             "collection", "subsearch", "viewreconcile", "viewstop", "watchlist", "catalog"];
         for (ord, name) in original.into_iter().enumerate() {

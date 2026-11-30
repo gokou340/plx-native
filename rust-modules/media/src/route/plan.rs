@@ -1342,7 +1342,15 @@ pub struct UpNext {
 /// The gate belongs HERE, on the one-item control — the retained row list is deliberately not
 /// episode-gated, because a queue list has to be able to show whatever the queue holds.
 pub(super) fn up_next_of(r: &plx_plex::plex::QueueRow) -> Option<UpNext> {
-    if r.kind != "episode" || r.rk.is_empty() {
+    up_next_of_queue(r, false)
+}
+
+/// [`up_next_of`] for a queue that may be a PLAYLIST's. An ordinary queue offers only the next
+/// EPISODE (a movie's queue is itself, and an extra's must never Up-Next into a sibling); a
+/// playlist's queue is the viewer's own list, so its next row is offered whatever video it is.
+pub(super) fn up_next_of_queue(r: &plx_plex::plex::QueueRow, playlist: bool) -> Option<UpNext> {
+    let playable = r.kind == "episode" || (playlist && matches!(r.kind.as_str(), "movie" | "clip"));
+    if !playable || r.rk.is_empty() {
         return None;
     }
     Some(UpNext {
@@ -1478,6 +1486,9 @@ pub struct ResolveEnv {
     /// BEFORE it are in the queue and Previous has somewhere to go
     /// ([`plx_plex::plex::Client::create_play_queue`]).
     pub queue_show_rk: String,
+    /// The playlist the item was started from: the queue is that playlist's
+    /// ([`super::decision::resolve_playlist_queue`]) instead of the item's or its show's.
+    pub queue_playlist: Option<super::decision::PlaylistQueue>,
     /// An explicit queue-item handoff reuses the existing queue instead of POSTing a new tail.
     pub queue_continuation: Option<super::queue_navigation::QueueContinuation>,
     /// Hero preview. Skip the PlayQueue entirely, and refuse anything that is not a direct play.
@@ -1792,6 +1803,8 @@ pub struct Plan {
     pub up_next: Option<UpNext>,
     /// that same PlayQueue's whole returned window, projected on the worker (see `queue`)
     pub queue: Vec<plx_plex::plex::QueueRow>,
+    /// The queue is a playlist's: installed as the session's `queue_playlist`.
+    pub queue_playlist: bool,
     /// **What a remembered choice applied here that the server does not have yet** (W1-W3): set
     /// only on the direct-play return of a fresh play (the one route that sends no selection PUT of
     /// its own), and only for a memory rung. `None` for a declined memory, a fall-through, a retry
@@ -1913,9 +1926,12 @@ pub(super) fn build_stream(off: &plx_base::task::OffFrame, rk: &str, part: &str,
             let session = session.clone();
             Some(plx_base::task::beside(s, "route-queue", move || {
                 env.queue_continuation.as_ref().filter(|queue| queue.matches(env.sid, rk))
-                    .map(|queue| queue.refreshed(client).resolve()).unwrap_or_else(|| resolve_playqueue(
-                        client, rk, &env.queue_show_rk, &session, &env.machine_id, !env.omit_queue_continuous,
-                    ))
+                    .map(|queue| queue.refreshed(client).resolve()).unwrap_or_else(|| match &env.queue_playlist {
+                        Some(playlist) => super::decision::resolve_playlist_queue(
+                            client, rk, playlist, &session, &env.machine_id),
+                        None => resolve_playqueue(
+                            client, rk, &env.queue_show_rk, &session, &env.machine_id, !env.omit_queue_continuous),
+                    })
             }))
         } else {
             None
@@ -3408,12 +3424,13 @@ pub(super) fn no_backend_text(uri: Option<super::uri_preflight::UriDecline>,
 /// The play queue's answer joins the plan. Destructured whole, so a field `QueueInfo` gains cannot
 /// be dropped here unnoticed.
 fn land_queue(plan: &mut Plan, q: QueueInfo) {
-    let QueueInfo { machine_id, id, item_id, up_next, rows } = q;
+    let QueueInfo { machine_id, id, item_id, up_next, rows, playlist } = q;
     plan.machine_id = machine_id;
     plan.pq_id = id;
     plan.pq_item_id = item_id;
     plan.up_next = up_next;
     plan.queue = rows;
+    plan.queue_playlist = playlist;
 }
 
 

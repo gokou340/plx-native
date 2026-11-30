@@ -1551,7 +1551,7 @@ fn a_refused_retry_keeps_its_position_and_full_request_for_the_next_quality() {
     let mut ps = crate::route::PlaybackSession::IDLE;
     let _g = plx_base::testlock::serial();
     reset_session(&mut ps);
-    let request = PlaybackRequest {
+    let request = PlaybackRequest { playlist: None,
         sid: ServerId::UNSET,
         rk: "episode-42".into(),
         part: "/library/parts/987/1700000000/file.mkv".into(),

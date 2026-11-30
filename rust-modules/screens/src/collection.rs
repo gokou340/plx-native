@@ -1152,7 +1152,7 @@ mod tests {
 
     pub(super) fn item(rk: &str) -> PmsMovie { PmsMovie { rk: rk.into(), title: rk.into(), ..Default::default() } }
     pub(super) fn set() -> CollectionRef {
-        CollectionRef { sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into() }
+        CollectionRef { kind: Default::default(), sid: plx_plex::plex::ServerId::UNSET, rk: "50001".into(), sec: 1, tag: 7, name: "Set".into() }
     }
     fn seeded() -> (plx_data::stores::collection::CollectionStore, CollectionScreen) {
         let mut store = plx_data::stores::collection::CollectionStore::default();

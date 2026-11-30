@@ -1023,7 +1023,7 @@ fn a_collection_hit_routes_by_rating_key_or_by_section_and_tag_id() {
     let hit = CollectionHit::from_row(&row, sid);
     assert_eq!(
         hit.route(),
-        Some(ContentArg::Collection(CollectionRef {
+        Some(ContentArg::Collection(CollectionRef { kind: Default::default(),
             sid,
             rk: "50007".into(),
             sec: 1,
