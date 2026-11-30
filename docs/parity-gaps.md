@@ -554,10 +554,15 @@ player, transport and tracks auditors, and is counted once in the themes above.
   *Verified:* Still open: no Trending, Activity, Find Friends or Profile destinations exist. The
   local tab vocabulary is fixed and no longer coupled to the discovered section count.
 
-- **Playlists have no representation** — `minor` / `medium`
-  The official rail has a Playlists entry; video playlists are movie/show content. We drop playlist hubs on the home screen and have no playlist listing, screen, or client op.
-  *Where:* rust-modules/src/plex/library.rs (GET /playlists?playlistType=video and GET /playlists/{id}/items), rust-modules/src/browse.rs (a playlist-backed listing) + a rail/tab entry and reuse of rust-modules/src/ui/library.rs's grid.
-  *Verified:* Confirmed: pms.rs:235 const SKIP: [&str;6] = ["album","artist","track","photo","clip","playlist"] filters playlist hubs out of the home shelves (matched on hub.kind at pms.rs:249 and again per-item at pms.rs:268); the only other 'playlist' hit in the tree is the doc line at pms.rs:225. plex/library.rs's full public surface is sections, section_items, section_items_paged, section_items_query, section_directory, metadata, metadata_many, children, all_leaves, related, scrobble, unscrobble, select_streams, direct_play_url — no /playlists, no /playlists/{id}/items. minor/medium fair; browse.rs woul
+- **Playlists: video playlists are listed and played; no editing** — `minor` / `small`
+  A Playlists mark on the strip (before the Watchlist's) opens `screens::playlists`: every reachable
+  server's video playlists (`plx_data::playlists`, `GET /playlists?playlistType=video`), merged by title.
+  OK opens the playlist on the collection page (`CollectionRef::playlist`, read through
+  `/playlists/{id}` and `/items`), which wears Play (the first item) and Shuffle (the server shuffles);
+  OK on an item starts the playlist from it. Playback builds the playlist's own PlayQueue
+  (`Client::create_playlist_queue`), so Up Next walks the playlist, movies included
+  (`route::up_next_of_queue`). Still missing: Add to Playlist, editing and reordering, and audio or photo
+  playlists. The request shapes are the bundled spec's and are not yet recorded in `docs/pms-api.md`.
 
 - **No manual primary-server picker** — `minor` / `medium`
   Settings now exists and exposes Home sources, Privacy, Legal and About; the Library Source panel

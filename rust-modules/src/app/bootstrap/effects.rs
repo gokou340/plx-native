@@ -33,7 +33,7 @@ fn home_command(command: &plx_screens::registry::HomeCmd) -> Value {
         HomeCmd::Hero => json!("hero"),
         HomeCmd::FocusStrip(tab) => json!({"focus_strip":match tab {
             HomeTab::Home => "home", HomeTab::Movies => "movies", HomeTab::Shows => "shows", HomeTab::Search => "search",
-            HomeTab::Watchlist => "watchlist", HomeTab::LiveTv => "livetv" }}),
+            HomeTab::Watchlist => "watchlist", HomeTab::LiveTv => "livetv", HomeTab::Playlists => "playlists" }}),
         HomeCmd::Flip(delta) => json!({"flip":delta}),
         HomeCmd::SelectHero(index) => json!({"select_hero":index}),
         HomeCmd::PinHero(index) => json!({"pin_hero":index}),
@@ -329,6 +329,10 @@ fn store(command: &plx_data::stores::StoreCmd) -> Result<Value, &'static str> {
                 _ => return Err("unsupported controlled person command"),
             }})
         }
+        // A controlled run opens no playlist: the record has no field for a listing's kind, so a
+        // playlist page would replay as a collection.
+        StoreCmd::Collection(plx_data::stores::collection::CollectionCmd::Open { target }) if target.id.is_playlist() =>
+            return Err("unsupported controlled playlist page"),
         StoreCmd::Collection(cmd) => {
             use plx_data::stores::collection::CollectionCmd;
             json!({"collection":match cmd {

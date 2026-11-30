@@ -76,5 +76,11 @@ impl PlaylistsStore {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn install_for_test(&mut self, cards: Vec<crate::playlists::PlaylistCard>, status: crate::playlists::PlaylistsStatus) {
+        self.state.install_for_test(cards, status);
+        self.bump();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn adapter_for_test(&self) -> Arc<PlaylistsAdapter> { Arc::clone(&self.adapter) }
 }

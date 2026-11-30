@@ -428,6 +428,7 @@ class SubjectBearing(unittest.TestCase):
             "screens/src/filmography.rs": (1, "filmography.row.<i>"),
             "screens/src/livetv.rs": (1, "livetv.guide.<n>: the Guide's cells (OK tunes the channel where it is airing)"),
             "screens/src/catalog.rs": (1, "catalog.primary"),
+            "screens/src/collection.rs": (1, "collection.head.play|shuffle: a playlist's Play and Shuffle (the playlist's key)"),
             "screens/src/home/mod.rs": (1, "home.hero.play|info|watchlist (not the failure read-out's action)"),
             "screens/src/item_menu.rs": (1, "itemmenu.<row>, itemmenu.version.<n> (not a Catalog menu's rows)"),
             "screens/src/versions_panel.rs": (1, "versions.row.<n>: the Play Version panel's rows (OK plays)"),
@@ -455,9 +456,9 @@ class SubjectBearing(unittest.TestCase):
                      "player.control.from_beginning", "player.control.skip", "player.control.[0-9]*",
                      "player.section.*", "player.failure.try_again", "player.failure.play_automatically",
                      "more.fold.previous", "more.fold.next", "more.fold.from_beginning", "more.rung.*", "menu.audio.*", "menu.sub.*", "menu.off",
-                     "menu.forced", "menu.hit.*"):
+                     "menu.forced", "menu.hit.*", "collection.head.play", "collection.head.shuffle"):
             self.assertIn(glob, a11y.SUBJECT_BEARING)
-        self.assertEqual(len(a11y.SUBJECT_BEARING), 35)
+        self.assertEqual(len(a11y.SUBJECT_BEARING), 37)
         self.assertNotIn("menu.*", a11y.SUBJECT_BEARING)
         self.assertNotIn("home.hero.*", a11y.SUBJECT_BEARING)
         self.assertNotIn("detail.hero.*", a11y.SUBJECT_BEARING)
@@ -500,6 +501,8 @@ class SubjectBearing(unittest.TestCase):
     # and an entry) or say why they are not pressable by id.
     TITLE_ACTING_FILES = {
         "screens/src/catalog.rs": ("catalog.primary",),
+        # a playlist's Play and Shuffle start one of its items; OK on an item is a card
+        "screens/src/collection.rs": ("collection.head.play", "collection.head.shuffle", "*.card.*"),
         "screens/src/detail/extras.rs": ("*.card.*",),   # an extra is a card: its subject is the clip's key
         "screens/src/detail/hero.rs": ("detail.hero.watchlist",),
         "screens/src/detail/mod.rs": ("detail.hero.play", "detail.hero.restart", "detail.hero.trailer",

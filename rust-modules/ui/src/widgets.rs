@@ -7079,6 +7079,9 @@ pub const TAB_KEY_WATCHLIST: u32 = crate::dispatch::STRIP_BASE + 5;
 /// The Live TV pill, `+6`: appended after the Watchlist's `+5`, so no existing key moves; drawn
 /// after the library type pills (`app::chrome::strip_keys`).
 pub const TAB_KEY_LIVETV: u32 = crate::dispatch::STRIP_BASE + 6;
+/// The Playlists mark, `+7`: appended after Live TV's `+6`, so no existing key moves; drawn just
+/// before the Watchlist mark (`app::chrome::strip_keys`).
+pub const TAB_KEY_PLAYLISTS: u32 = crate::dispatch::STRIP_BASE + 7;
 /// The top chrome band's y — the chip and the pills sit on it (Home and Library alike).
 ///
 /// **Derived from the overscan safe area, not chosen.** It was a bare `44.0` until 2026-08-23, which

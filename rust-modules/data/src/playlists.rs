@@ -232,6 +232,12 @@ impl PlaylistsState {
         };
     }
 
+    /// A listing that has read every server and holds `cards`, for a screen's tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn install_for_test(&mut self, cards: Vec<PlaylistCard>, status: PlaylistsStatus) {
+        *self = Self { open: true, cards, status, revision: self.revision + 1, generation: self.generation, ..Self::default() };
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_landing_for_test(&mut self, adapter: &PlaylistsAdapter) -> bool {
         let Some(mail) = adapter.fetch.take_current(|m: &Mail| m.gen) else { return false };

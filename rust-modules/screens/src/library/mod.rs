@@ -1107,6 +1107,7 @@ impl LibraryScreen {
             TAB_KEY_SEARCH => Some(LibraryReq::Tab(HomeTab::Search)),
             TAB_KEY_WATCHLIST => Some(LibraryReq::Tab(HomeTab::Watchlist)),
             plx_ui::widgets::TAB_KEY_LIVETV => Some(LibraryReq::Tab(HomeTab::LiveTv)),
+            plx_ui::widgets::TAB_KEY_PLAYLISTS => Some(LibraryReq::Tab(HomeTab::Playlists)),
             TAB_KEY_CHIP => Some(LibraryReq::Account),
             _ => None,
         };

@@ -252,6 +252,10 @@ pub(super) fn request_play_intent(
         }
         plx_screens::registry::PlayIntent::Movie { item, version } =>
             plx_media::route::request_play_movie(session, meta, super::playback::start_caps(), item, &super::playback::movie_ctx(item), *version),
+        plx_screens::registry::PlayIntent::Playlist { item, playlist, shuffle } =>
+            plx_media::route::request_play_playlist(session, meta, super::playback::start_caps(), item,
+                &super::playback::movie_ctx(item),
+                plx_media::route::PlaylistQueue { rk: playlist.clone(), shuffle: *shuffle }),
         plx_screens::registry::PlayIntent::Live { sid, dvr, channel, title } => {
             let ok = plx_media::route::request_live(session, meta, super::playback::start_caps(), *sid, dvr, channel, title);
             if ok {

@@ -250,6 +250,12 @@ pub enum Icon {
     /// ("= Date added v"); it says "ordered by", not "filter". The Design System's own `sort.svg`
     /// byte for byte (`M4 7L20 7M7 12L17 12M10 17L14 17`, stroke 2.2, round caps), so it has no third-party entry.
     Sort,
+    // ---- Playlist marks: this app's own drawings at the sort mark's weight (stroke 2.2, round caps), so
+    // they have no third-party entry. ----
+    /// Three list bars with a play triangle — the top bar's Playlists tab mark.
+    Playlist,
+    /// Two crossing arrows — the Playlist page's Shuffle control.
+    Shuffle,
 }
 
 /// **Where a mark's INK sits inside its 24-unit viewBox**, as `(left, right)` fractions — and
@@ -280,6 +286,10 @@ pub const fn ink_x(id: Icon) -> (f32, f32) {
         Icon::Clock | Icon::ServerSlash | Icon::CircleSlash => (1.9 / 24.0, 22.1 / 24.0),
         // The sort bars: path x 4..20 plus the 2.2-unit stroke's 1.1 each side.
         Icon::Sort => (2.9 / 24.0, 21.1 / 24.0),
+        // The playlist mark: path x 3.5..20.5 plus the stroke's 1.1 each side.
+        Icon::Playlist => (2.4 / 24.0, 21.6 / 24.0),
+        // The shuffle arrows: path x 3..21 plus the stroke's 1.1 each side.
+        Icon::Shuffle => (1.9 / 24.0, 22.1 / 24.0),
         _ => (0.0, 1.0),
     }
 }
@@ -370,6 +380,8 @@ fn src(id: Icon) -> &'static str {
         Icon::ServerSlash => include_str!("../../../assets/icons/server-slash.svg"),
         Icon::CircleSlash => include_str!("../../../assets/icons/circle-slash.svg"),
         Icon::Sort => include_str!("../../../assets/icons/sort.svg"),
+        Icon::Playlist => include_str!("../../../assets/icons/playlist.svg"),
+        Icon::Shuffle => include_str!("../../../assets/icons/shuffle.svg"),
     }
 }
 
@@ -615,6 +627,8 @@ mod ink_tests {
             Icon::ChevronUp,
             Icon::Check,
             Icon::Sort,
+            Icon::Playlist,
+            Icon::Shuffle,
         ] {
             let (l, r) = ink_x(id);
             assert!(

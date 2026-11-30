@@ -185,6 +185,7 @@ pub(crate) struct AppViews<'a> {
     pub(crate) search: plx_data::search::view::SearchView<'a>,
     pub(crate) person: plx_data::person::PersonView<'a>,
     pub(crate) collection: plx_data::collection::CollectionView<'a>,
+    pub(crate) playlists: plx_data::playlists::PlaylistsView<'a>,
     pub(crate) livetv: plx_data::livetv::LiveTvView<'a>,
     /// Stage A of the store-ownership migration (`docs/stores-as-machines.md`): the owner's
     /// borrowed read handle, shaped like [`plx_data::person::PersonView`]. It still reads the
@@ -233,7 +234,7 @@ impl Bridge<'_> {
         AppViews { inputs: &self.retained.screen_inputs, native_preview_available: self.retained.live_screen_inputs, clock: &self.retained.clock_facts, marker_prefs: self.retained.marker_prefs, auth: self.session.read(), hubs: self.retained.hubs.view(), listing: self.retained.listing.view(),
             directory: self.retained.directory.view(), section_hubs: self.retained.section_hubs.view(),
             search: self.retained.search.view(), metadata: self.stores.metadata_view(),
-            person: self.stores.person_view(), collection: self.stores.collection_view(), livetv: self.stores.livetv_view(), subtitle_search: self.stores.subtitle_search_view(), session,
+            person: self.stores.person_view(), collection: self.stores.collection_view(), playlists: self.stores.playlists_view(), livetv: self.stores.livetv_view(), subtitle_search: self.stores.subtitle_search_view(), session,
             transport_paused: self.retained.transport_paused,
             today: self.retained.today, wall: self.retained.wall(), instant: self.retained.instant(), beneath: None }
     }
@@ -305,6 +306,12 @@ impl plx_screens::registry::LiveTvLike for AppHost {
     }
     fn wall(cx: &Cx<'_, Self>) -> Option<plx_ui::fmt::Wall> { cx.views.wall }
     fn instant(cx: &Cx<'_, Self>) -> Option<i64> { cx.views.instant }
+}
+
+impl plx_screens::registry::PlaylistsLike for AppHost {
+    fn playlists<'a>(cx: &Cx<'a, Self>) -> plx_data::playlists::PlaylistsView<'a> {
+        cx.views.playlists
+    }
 }
 
 impl plx_screens::registry::CollectionLike for AppHost {
@@ -872,7 +879,7 @@ impl BridgeRetained {
             clock: &self.clock_facts, marker_prefs: self.marker_prefs, auth: auth.read(),
             hubs: self.hubs.view(), listing: self.listing.view(), directory: self.directory.view(),
             section_hubs: self.section_hubs.view(), search: self.search.view(),
-            metadata: stores.metadata_view(), person: stores.person_view(), collection: stores.collection_view(),
+            metadata: stores.metadata_view(), person: stores.person_view(), collection: stores.collection_view(), playlists: stores.playlists_view(),
             subtitle_search: stores.subtitle_search_view(), livetv: stores.livetv_view(), session: &self.playback,
             transport_paused: self.transport_paused, today: self.today, wall: self.wall(), instant: self.instant(), beneath: None }
     }
@@ -1710,6 +1717,7 @@ impl Bridge<'_> {
                 AppArg::Search => plx_ui::widgets::TAB_KEY_SEARCH,
                 AppArg::Watchlist => plx_ui::widgets::TAB_KEY_WATCHLIST,
                 AppArg::LiveTv => plx_ui::widgets::TAB_KEY_LIVETV,
+                AppArg::Playlists => plx_ui::widgets::TAB_KEY_PLAYLISTS,
                 _ => plx_screens::home::STRIP_HOME_ELEM,
             });
             if let Some(io) = &self.retained.home_io {
@@ -2224,10 +2232,6 @@ impl Bridge<'_> {
         let changed = self.stores.playlists_pump(&self.retained.client_keys);
         self.start_store_jobs_of(StoreId::Playlists);
         changed
-    }
-
-    pub(crate) fn playlists_view(&self) -> plx_data::playlists::PlaylistsView<'_> {
-        self.stores.playlists_view()
     }
 
     /// Read the complete tunable lineup from this Bridge's store, including off-page refreshes.
@@ -3138,7 +3142,7 @@ impl Bridge<'_> {
             let publication = self.session.publication();
             let cx = parts.cx::<AppHost>(AppViews { inputs: &self.retained.screen_inputs, native_preview_available: self.retained.live_screen_inputs, clock: &self.retained.clock_facts, marker_prefs: self.retained.marker_prefs, auth: publication.read(),
                 hubs: self.retained.hubs.view(), listing: self.retained.listing.view(), directory: self.retained.directory.view(),
-                section_hubs: self.retained.section_hubs.view(), search: self.retained.search.view(), metadata: self.stores.metadata_view(), person: self.stores.person_view(), collection: self.stores.collection_view(), livetv: self.stores.livetv_view(), subtitle_search: self.stores.subtitle_search_view(), session: &self.retained.playback,
+                section_hubs: self.retained.section_hubs.view(), search: self.retained.search.view(), metadata: self.stores.metadata_view(), person: self.stores.person_view(), collection: self.stores.collection_view(), playlists: self.stores.playlists_view(), livetv: self.stores.livetv_view(), subtitle_search: self.stores.subtitle_search_view(), session: &self.retained.playback,
                 transport_paused: self.retained.transport_paused,
                 today: self.retained.today, wall: self.retained.wall(), instant: self.retained.instant(), beneath: None,
             }, &self.retained.measure);
@@ -3224,6 +3228,10 @@ impl Bridge<'_> {
             }
             AppMsg::Store(StoreCmd::Collection(command)) => {
                 if self.collection_run(command.clone()) { fx.invalidate(plx_machine::present::Provenance::Landing(to)); }
+                return Handled::Yes;
+            }
+            AppMsg::Store(StoreCmd::Playlists(command)) => {
+                if self.playlists_run(command.clone()) { fx.invalidate(plx_machine::present::Provenance::Landing(to)); }
                 return Handled::Yes;
             }
             AppMsg::Store(StoreCmd::SubtitleSearch(command)) => {
@@ -3535,7 +3543,7 @@ impl Rig<AppHost> for Bridge<'_> {
                 hubs: self.retained.hubs.view(),
                 listing: self.retained.listing.view(),
                 directory: self.retained.directory.view(),
-                section_hubs: self.retained.section_hubs.view(), search: self.retained.search.view(), metadata: self.stores.metadata_view(), person: self.stores.person_view(), collection: self.stores.collection_view(), livetv: self.stores.livetv_view(), subtitle_search: self.stores.subtitle_search_view(), session: &self.retained.playback,
+                section_hubs: self.retained.section_hubs.view(), search: self.retained.search.view(), metadata: self.stores.metadata_view(), person: self.stores.person_view(), collection: self.stores.collection_view(), playlists: self.stores.playlists_view(), livetv: self.stores.livetv_view(), subtitle_search: self.stores.subtitle_search_view(), session: &self.retained.playback,
                 transport_paused: self.retained.transport_paused,
                 today: self.retained.today, wall: self.retained.wall(), instant: self.retained.instant(), beneath: None,
             },
@@ -3862,6 +3870,7 @@ fn step_store(cmd: &StoreCmd, _cx: &Cx<'_, AppHost>, _fx: &mut Effects<'_, AppHo
         StoreCmd::Person(_) => unreachable!("Person is stepped by Bridge's owned store"),
         StoreCmd::LiveTv(_) => unreachable!("Live TV is stepped by Bridge with time and client keys"),
         StoreCmd::Collection(_) => unreachable!("Collection is stepped by Bridge's owned store"),
+        StoreCmd::Playlists(_) => unreachable!("Playlists is stepped by Bridge's owned store"),
         StoreCmd::ViewState(_) => unreachable!("ViewState is stepped by Bridge with its Browse owner"),
         StoreCmd::SubtitleSearch(_) => unreachable!("SubtitleSearch is stepped by Bridge's owned store"),
     }
@@ -5166,6 +5175,7 @@ fn pill_of_arg(arg: &AppArg, directory: plx_data::stores::browse::DirectoryView<
         AppArg::Search => pill_of(directory, live_tv, Pill::Search),
         AppArg::Watchlist => pill_of(directory, live_tv, Pill::Watchlist),
         AppArg::LiveTv => pill_of(directory, live_tv, Pill::LiveTv),
+        AppArg::Playlists => pill_of(directory, live_tv, Pill::Playlists),
         // The grid and the two pages its header pushes (Collections, Recommended) are all the
         // library's: they select its type's pill, the pill they were opened from.
         arg if arg.is_library_family() => {
@@ -5220,6 +5230,7 @@ pub(crate) fn nav_tab(
                     Pill::Search => HomeTab::Search,
                     Pill::Watchlist => HomeTab::Watchlist,
                     Pill::LiveTv => HomeTab::LiveTv,
+                    Pill::Playlists => HomeTab::Playlists,
                     Pill::Section(plx_data::browse::SecKind::Movie) => HomeTab::Movies,
                     Pill::Section(plx_data::browse::SecKind::Show) => HomeTab::Shows,
                 };
@@ -5264,6 +5275,7 @@ pub(crate) fn nav_tab(
         HomeTab::Search => AppArg::Search,
         HomeTab::Watchlist => AppArg::Watchlist,
         HomeTab::LiveTv => AppArg::LiveTv,
+        HomeTab::Playlists => AppArg::Playlists,
     };
     nav_peer(d, arg, ret);
 }

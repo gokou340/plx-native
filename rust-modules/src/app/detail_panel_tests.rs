@@ -255,6 +255,7 @@ impl plx_ui::dispatch::Tap<AppHost> for PickTap {
                 AppFx::Content(ContentReq::Play { play, .. }) => Asked::Play(match play {
                     PlayIntent::Item { version, .. } | PlayIntent::Movie { version, .. } => *version,
                     PlayIntent::Live { .. } => unreachable!("a detail action cannot tune a channel"),
+                    PlayIntent::Playlist { .. } => unreachable!("a detail action plays no playlist"),
                 }),
                 AppFx::Content(ContentReq::SelectVersion { media, .. }) => Asked::Select(*media),
                 AppFx::Content(ContentReq::Present(ContentArg::Detail { sid, rk })) => Asked::Present(*sid, rk.clone()),

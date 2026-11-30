@@ -2929,7 +2929,7 @@ fn a_show_trailer_disc_plays_the_extra_not_the_on_deck_episode() {
             assert_ne!(part.as_str(), "/library/parts/trailer");
             assert_ne!(context.as_str(), plx_data::metadata::TRAILER_CONTEXT);
         }
-        (PlayIntent::Movie { .. } | PlayIntent::Live { .. }, _) => {}
+        (PlayIntent::Movie { .. } | PlayIntent::Live { .. } | PlayIntent::Playlist { .. }, _) => {}
     }
     clear();
 }
@@ -6019,6 +6019,7 @@ fn a_hero_controls_subject_is_the_rating_key_its_activation_acts_on() {
         Some((PlayIntent::Item { rk, .. }, _)) => rk.clone(),
         Some((PlayIntent::Movie { item, .. }, _)) => item.rk.clone(),
         Some((PlayIntent::Live { .. }, _)) => panic!("Detail cannot tune a channel"),
+        Some((PlayIntent::Playlist { .. }, _)) => panic!("Detail plays no playlist"),
         None => panic!("Play pushes a play request"),
     };
     assert_eq!(subject(&screen, "hero.play").as_deref(), Some(played.as_str()));
@@ -6043,6 +6044,7 @@ fn a_hero_controls_subject_is_the_rating_key_its_activation_acts_on() {
         Some((PlayIntent::Movie { item, .. }, _)) => item.rk.clone(),
         Some((PlayIntent::Item { rk, .. }, _)) => rk.clone(),
         Some((PlayIntent::Live { .. }, _)) => panic!("Detail cannot tune a channel"),
+        Some((PlayIntent::Playlist { .. }, _)) => panic!("Detail plays no playlist"),
         None => panic!("Play pushes a play request"),
     };
     assert_eq!(played, "card");

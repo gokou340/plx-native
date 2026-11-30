@@ -458,6 +458,8 @@ pub enum HomeTab {
     Search,
     /// The server's Live TV channels (`screens::livetv`), after the library type pills.
     LiveTv,
+    /// The profile's video playlists (`screens::playlists`), the mark before the Watchlist's.
+    Playlists,
 }
 
 /// Addressed bootstrap/diagnostic intentions. They use the same owned step and focus engine as
@@ -1620,6 +1622,14 @@ pub enum PlayIntent {
         /// As [`PlayIntent::Item`]'s.
         version: Option<plx_plex::plex::MediaId>,
     },
+    /// An item of a PLAYLIST (the Playlist page's Play, Shuffle, or an item picked there): played
+    /// as [`PlayIntent::Movie`] is, with the queue built from the playlist `playlist` (its
+    /// ratingKey), shuffled by the server when `shuffle` (`route::request_play_playlist`).
+    Playlist {
+        item: plx_data::pms::PmsMovie,
+        playlist: String,
+        shuffle: bool,
+    },
     /// A Live TV channel (`screens::livetv`, Home's Live TV row): tune `channel` on DVR `dvr` of
     /// server `sid` and watch the session the tune opens. `title` stays the channel's name; the
     /// guide's number and current airing use the player's context line. The resolve worker performs the tune and its
@@ -1637,6 +1647,8 @@ impl std::fmt::Debug for PlayIntent {
         match self {
             Self::Item { sid, rk, .. } => write!(f, "PlayIntent::Item({}, {rk})", sid.raw()),
             Self::Movie { item, .. } => write!(f, "PlayIntent::Movie({}, {})", item.sid.raw(), item.rk),
+            Self::Playlist { item, playlist, shuffle } =>
+                write!(f, "PlayIntent::Playlist({}, {}, {playlist}, shuffle={shuffle})", item.sid.raw(), item.rk),
             Self::Live { sid, dvr, channel, .. } => write!(f, "PlayIntent::Live({}, {dvr}, {channel})", sid.raw()),
         }
     }
@@ -1648,6 +1660,11 @@ impl<H: AppLike<Memory = PageMemory> + ScreenInputsLike> ContentLike for H {}
 /// A host publishing the Person model borrowed from its concrete store owner for this frame.
 pub trait PersonLike: AppLike + ScreenInputsLike + Sized {
     fn person<'a>(cx: &Cx<'a, Self>) -> plx_data::person::PersonView<'a>;
+}
+
+/// A host publishing the Playlists tab's listing, borrowed from its store owner for this frame.
+pub trait PlaylistsLike: AppLike<Memory = PageMemory> + Sized {
+    fn playlists<'a>(cx: &Cx<'a, Self>) -> plx_data::playlists::PlaylistsView<'a>;
 }
 
 pub trait CollectionLike: AppLike + ScreenInputsLike + Sized {
@@ -2000,6 +2017,7 @@ pub mod word {
     pub const ITEM_MENU: &str = "itemmenu";
     pub const PERSON: &str = "person";
     pub const COLLECTION: &str = "collection";
+    pub const PLAYLISTS: &str = "playlists";
     pub const SETTINGS: &str = "settings";
     pub const PRIVACY: &str = "privacy";
     pub const LEGAL: &str = "legal";
@@ -2314,6 +2332,8 @@ pub mod page_id {
     pub const LIBRARY_RECOMMENDED: ScreenId = ScreenId(29);
     /// 31, forward of the Versions panel's 30: the Live TV page.
     pub const LIVETV: ScreenId = ScreenId(31);
+    /// 35, forward of the Live TV filter's 34: the Playlists page.
+    pub const PLAYLISTS: ScreenId = ScreenId(35);
 }
 
 /// **A screen argument: everything the container needs to mount one screen, and nothing else.**
@@ -2428,6 +2448,9 @@ pub enum AppArg {
     /// The Live TV page (`screens::livetv`): a PEER of Home on the strip. It carries nothing — the
     /// channels are the Live TV store's (`plx_data::livetv`).
     LiveTv,
+    /// The Playlists page (`screens::playlists`): a PEER of Home on the strip, reached from the
+    /// playlist mark. It carries nothing — the list is the Playlists store's (`plx_data::playlists`).
+    Playlists,
     /// Playback. Its panels are NOT here — they are entries on the player page's own
     /// `ModalStack` ([`Self::PlayerOverlay`]), and the container owns which one is up.
     Player,
@@ -2467,6 +2490,7 @@ impl AppArg {
             Self::Library | Self::LibraryCollections { .. } | Self::LibraryRecommended { .. } => ("library", Content),
             Self::Search => ("search", Content),
             Self::Watchlist => ("watchlist", Content),
+            Self::Playlists => ("playlists", Content),
             Self::LiveTv => ("livetv", Content),
             Self::Player => ("player", Player),
             Self::Content(ContentArg::Detail { .. }) => ("detail", Content),
@@ -2501,7 +2525,7 @@ impl AppArg {
     }
 }
 
-pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryCollections{section:u32},LibraryRecommended{section:u32},Search,Watchlist,LiveTv,Player,Content:{Detail{sid:u32,rk:str},Person{sid:u32,key:str,guid:str,name:str,thumb:str},Filmography{sid:u32,key:str},Collection{sid:u32,rk:str,sec:i64,tag:i64,name:str},Catalog{hex:str}},Settings:SettingsPage{Root,Playback,AudioSubtitles,Favourites,LibraryFavourites,Privacy,Legal,About,Document(u8),Preview(u8),ConsentStage(u8),Language,Contribute},FirstRunConsent(u8),LibraryMenu{host:u32,target:{epoch:u32,sid:u32,section:u64},kind:u32,anchor:[u32;4]},\
+pub const ARG_SHAPE: &str = "AppArg{Login,Profiles,Onboard,Home,Library,LibraryCollections{section:u32},LibraryRecommended{section:u32},Search,Watchlist,LiveTv,Playlists,Player,Content:{Detail{sid:u32,rk:str},Person{sid:u32,key:str,guid:str,name:str,thumb:str},Filmography{sid:u32,key:str},Collection{sid:u32,rk:str,sec:i64,tag:i64,name:str},Catalog{hex:str}},Settings:SettingsPage{Root,Playback,AudioSubtitles,Favourites,LibraryFavourites,Privacy,Legal,About,Document(u8),Preview(u8),ConsentStage(u8),Language,Contribute},FirstRunConsent(u8),LibraryMenu{host:u32,target:{epoch:u32,sid:u32,section:u64},kind:u32,anchor:[u32;4]},\
      PlayerOverlay{Tracks(tab:i32),Info,Chapters,More(page:u8)},\
      AltSources{host:u32,sid:u32,rk:str,anchor:[u32;4]},\
      VersionsPanel{host:u32,sid:u32,rk:str,anchor:[u32;4],opener:Option<{entry:u32,elem:u32}>},\
@@ -2527,7 +2551,7 @@ pub fn every_page_arg() -> Vec<AppArg> {
         }),
         AppArg::Content(ContentArg::Collection(plx_plex::plex::collections::CollectionRef::by_tag(sid, 0, 1, ""))),
         AppArg::Content(ContentArg::Catalog { hex: [0; 12] }),
-        AppArg::Search, AppArg::Watchlist, AppArg::Player, AppArg::LiveTv,
+        AppArg::Search, AppArg::Watchlist, AppArg::Player, AppArg::LiveTv, AppArg::Playlists,
     ]
 }
 
@@ -2578,6 +2602,8 @@ impl LogicalState for AppArg {
             Self::LibraryRecommended { section } => { c.u32(0).u32(13).u32(*section); }
             // 14, forward of Recommended's 13.
             Self::LiveTv => { c.u32(0).u32(14); }
+            // 15, forward of Live TV's 14.
+            Self::Playlists => { c.u32(0).u32(15); }
             Self::Content(arg) => { c.u32(1); arg.write(c); }
             Self::Settings(page) => { c.u32(2); page.write(c); }
             Self::FirstRunConsent(stage) => { c.u32(3).u8(*stage); }
@@ -2594,7 +2620,8 @@ impl plx_ui::screen::ScreenArg for AppArg {
     /// them fade the bar with the page.
     fn chrome(&self) -> Chrome {
         match self {
-            AppArg::Home | AppArg::Library | AppArg::Search | AppArg::Watchlist | AppArg::LiveTv => Chrome::TabBar,
+            AppArg::Home | AppArg::Library | AppArg::Search | AppArg::Watchlist | AppArg::LiveTv
+            | AppArg::Playlists => Chrome::TabBar,
             // The two sub-pages of a library keep the bar, as the Library they are pushed over.
             AppArg::LibraryCollections { .. } | AppArg::LibraryRecommended { .. } => Chrome::TabBar,
             AppArg::Login
@@ -2659,6 +2686,7 @@ impl plx_ui::screen::ScreenArg for AppArg {
             AppArg::LibraryCollections { .. } => page_id::LIBRARY_COLLECTIONS.0,
             AppArg::LibraryRecommended { .. } => page_id::LIBRARY_RECOMMENDED.0,
             AppArg::LiveTv => page_id::LIVETV.0,
+            AppArg::Playlists => page_id::PLAYLISTS.0,
             AppArg::Search => page_id::SEARCH.0,
             AppArg::Player => 11,
             // The ROOT payload is a boot address, not an identity: one Settings surface and one
@@ -2774,7 +2802,7 @@ pub struct AppMounter {
 /// it for its own host exactly as the dispatcher instantiates everything else.
 impl<H> Mounter<H> for AppMounter
 where
-    H: plx_machine::machine::Host<Arg = AppArg> + HomeLike + LiveTvLike + LibraryLike + SearchLike + PlayerLike + AuthLike + PersonLike + CollectionLike + MetadataLike,
+    H: plx_machine::machine::Host<Arg = AppArg> + HomeLike + LiveTvLike + PlaylistsLike + LibraryLike + SearchLike + PlayerLike + AuthLike + PersonLike + CollectionLike + MetadataLike,
 {
     fn mount(
         &mut self,
@@ -2917,6 +2945,8 @@ where
             AppArg::Watchlist => Box::new(crate::watchlist::page::WatchlistScreen::loading(entry)),
             // The page reads the Live TV store independently of Home's catalog.
             AppArg::LiveTv => Box::new(crate::livetv::LiveTvScreen::new(entry)),
+            // The list is the Playlists store's; the page asks it to read when it is entered.
+            AppArg::Playlists => Box::new(crate::playlists::PlaylistsScreen::new(entry)),
             // Phase 9: the player is an OWNED screen — the instance that holds the HUD, the scrub
             // gesture, the held-key timer, the control row's springs and the Up Next countdown,
             // and that answers `RenderStrategy::VideoPlane`. Its transport is pinned from the
@@ -3075,6 +3105,7 @@ pub fn every_surface_arg() -> Vec<AppArg> {
             | AppArg::Search
             | AppArg::Watchlist
             | AppArg::LiveTv
+            | AppArg::Playlists
             | AppArg::Player
             | AppArg::Content(_) => {
                 panic!("a page argument is not a surface: its word is `route=`")
@@ -3146,6 +3177,7 @@ pub const SCREEN_SHAPES: &[&str] = &[
     crate::preplay_panel::SHAPE,
     crate::channel_entry_panel::SHAPE,
     crate::livetv::filter_menu::SHAPE,
+    crate::playlists::PlaylistsScreen::SHAPE,
 ];
 
 /// The pin over [`SCREEN_SHAPES`] — bump it in the same edit that adds an entry, and say why.
@@ -3382,7 +3414,10 @@ pub const SCREEN_SHAPES: &[&str] = &[
 // as `AppArg::LiveTvFilter` (canon tag 17) with `livetv::filter_menu::SHAPE`, which carries the checked filter (a host of the shared `plx_ui::menu::Menu`, which
 // stays up with the check moved). Previous pin: 0xd1ed_8cb4_ad5b_5093.
 // Re-record incompatible replay anchors.
-const SCREEN_SHAPES_PIN: u64 = 0x0c73_d7b2_0b49_1548;
+// The Playlists page (`screens::playlists`): `SCREEN_SHAPES` gains `PlaylistsScreen::SHAPE` and
+// `ARG_SHAPE` the `Playlists` page argument; the previous pin was 0x0c73_d7b2_0b49_1548. Replay
+// fixtures need `tools/plxnative-rec rerecord`.
+const SCREEN_SHAPES_PIN: u64 = 0x74b0_f913_67a7_6578;
 
 #[cfg(test)]
 mod arg_tests {
@@ -3414,7 +3449,7 @@ mod arg_tests {
         args.extend([
             AppArg::Login, AppArg::Profiles, AppArg::Onboard, AppArg::Home, AppArg::Library,
             AppArg::LibraryCollections { section: 0 }, AppArg::LibraryRecommended { section: 0 },
-            AppArg::Search, AppArg::Watchlist, AppArg::LiveTv, AppArg::Player,
+            AppArg::Search, AppArg::Watchlist, AppArg::LiveTv, AppArg::Playlists, AppArg::Player,
         ]);
         for (i, a) in args.iter().enumerate() {
             for b in args.iter().skip(i + 1) {
@@ -3477,6 +3512,7 @@ mod arg_tests {
             AppArg::Search,
             AppArg::Watchlist,
             AppArg::LiveTv,
+            AppArg::Playlists,
         ] {
             assert!((r.chrome() == Chrome::TabBar), "a bar-wearing page carries the chip");
         }
@@ -3776,6 +3812,7 @@ mod a11y_coverage_tests {
             AppArg::LibraryRecommended { .. } => Covered("LibraryRecommended", crate::library::cards_harness::recommended_conforms),
             AppArg::Search => Covered("Search", crate::search::cards_harness::search_conforms),
             AppArg::Watchlist => Covered("Watchlist", crate::watchlist::page_tests::watchlist_conforms),
+            AppArg::Playlists => Covered("Playlists", crate::playlists::tests::playlists_conforms),
             AppArg::LiveTv => Covered("LiveTv", crate::livetv::cards_harness::livetv_conforms),
             AppArg::Player => Covered("Player", crate::player::step_ladder_tests::player_conforms),
             AppArg::Content(content) => match content {
@@ -3821,7 +3858,7 @@ mod a11y_coverage_tests {
     /// How many leaf arms the table has: the length of the census `every_arm()` builds, one entry per leaf arm of
     /// [`coverage`]. A new arm fails [`coverage`] to compile, and then this to pass until the census
     /// below holds it too.
-    const ARMS: usize = 54;
+    const ARMS: usize = 55;
 
     /// **A value of every leaf arm** the table names: the registry's own page and surface censuses, plus
     /// the arms those leave out (Filmography and every Settings page).

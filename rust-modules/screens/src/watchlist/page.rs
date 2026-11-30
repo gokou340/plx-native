@@ -1302,6 +1302,7 @@ impl WatchlistScreen {
             TAB_KEY_CHIP => Some(Some(WatchlistOut::Account)),
             TAB_KEY_WATCHLIST => Some(None),
             plx_ui::widgets::TAB_KEY_LIVETV => Some(Some(WatchlistOut::Tab(HomeTab::LiveTv))),
+            plx_ui::widgets::TAB_KEY_PLAYLISTS => Some(Some(WatchlistOut::Tab(HomeTab::Playlists))),
             _ => None,
         }
     }

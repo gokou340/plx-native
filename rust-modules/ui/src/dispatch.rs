@@ -65,6 +65,7 @@ const STRIP_NAMES: &[(u32, &str)] = &[
     (super::widgets::TAB_KEY_SEARCH, "search"),
     (super::widgets::TAB_KEY_CHIP, "profile"),
     (super::widgets::TAB_KEY_WATCHLIST, "watchlist"),
+    (super::widgets::TAB_KEY_PLAYLISTS, "playlists"),
 ];
 
 /// The id of strip member `key` (a key at or above [`STRIP_BASE`]): `nav.<name>`, or

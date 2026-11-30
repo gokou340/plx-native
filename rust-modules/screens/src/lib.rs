@@ -49,3 +49,4 @@ pub mod hud_settings; // the Player HUD page: installed packages, the drop folde
 pub mod watchlist;
 /// The Live TV page (the strip's "TV en directo"): the server's channels as a poster grid.
 pub mod livetv;
+pub mod playlists; // the strip's Playlists page: every server's video playlists

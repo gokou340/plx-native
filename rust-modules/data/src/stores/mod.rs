@@ -1087,6 +1087,8 @@ pub enum StoreCmd {
     ViewState(viewstate::ViewStateCmd),
     SubtitleSearch(subsearch::SubSearchCmd),
     LiveTv(livetv::LiveTvCmd),
+    /// The Playlists tab's listing (`crate::playlists`). Appended last.
+    Playlists(playlists::PlaylistsCmd),
 }
 
 impl StoreCmd {
@@ -1101,6 +1103,7 @@ impl StoreCmd {
             StoreCmd::ViewState(_) => StoreId::ViewState,
             StoreCmd::SubtitleSearch(_) => StoreId::SubtitleSearch,
             StoreCmd::LiveTv(_) => StoreId::LiveTv,
+            StoreCmd::Playlists(_) => StoreId::Playlists,
         }
     }
 }

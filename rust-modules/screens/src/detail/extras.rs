@@ -145,6 +145,7 @@ mod tests {
             }
             PlayIntent::Movie { .. } => panic!("an extra is not the parent movie"),
             PlayIntent::Live { .. } => panic!("an extra is not a live channel"),
+            PlayIntent::Playlist { .. } => panic!("an extra is not a playlist item"),
         }
         assert!(play(&d, elem(1).unwrap()).is_none());
     }

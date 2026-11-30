@@ -31,6 +31,10 @@
     "value": "Live TV",
     "description": "Label of the top strip pill that opens the Live TV page with the server’s channels"
   },
+  "browse.chrome.playlists": {
+    "value": "Playlists",
+    "description": "Spoken and page-title name of the top strip's playlist mark, which opens the page listing the profile's video playlists"
+  },
   "browse.chrome.search": {
     "value": "Search",
     "description": "browse chrome search"
@@ -186,6 +190,22 @@
   "browse.detail.play": {
     "value": "Play",
     "description": "browse detail play"
+  },
+  "browse.playlist.shuffle": {
+    "value": "Shuffle",
+    "description": "Button on a playlist's page that plays the playlist in a random order"
+  },
+  "browse.playlists.loading": {
+    "value": "Loading playlists…",
+    "description": "Read-out while the Playlists page lists the servers' video playlists"
+  },
+  "browse.playlists.empty": {
+    "value": "No video playlists yet",
+    "description": "Read-out on the Playlists page when no server holds a video playlist for this profile"
+  },
+  "browse.playlist.kind": {
+    "value": "Playlist",
+    "description": "Meta line under a playlist's title on its page when no item count is known yet"
   },
   "browse.detail.created_by": {
     "value": "Created by",

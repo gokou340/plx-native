@@ -34,7 +34,7 @@ use plx_ui::route_screen::{self, CRUMB_BAND, CRUMB_RISE};
 use plx_ui::text_view::TextView;
 use plx_ui::theme;
 use plx_ui::widgets::{self, Art, PageGround, StatusKind, StatusOverlay};
-use plx_ui::{Env, Painter, Rect};
+use plx_ui::{Env, Painter, Rect, View};
 
 use super::registry::{merged_ranges, row_neighbourhood, tile_facts, AppFx, CardKeys, CardPageMemory, CollectionLike, ContentArg,
     ContentLike, ContentPanel, ContentReq, PageMemory};
@@ -46,6 +46,11 @@ mod window_tests; // the bounded projection, the window sent to the store, a hol
 
 const HEADER_ELEM: u32 = 0;
 const RETRY_ELEM: u32 = 1;
+/// A playlist's header controls: Play (from the first item) and Shuffle. They take the summary's
+/// place in the header's text column, so the grid keeps the line it has on every collection.
+const PLAY_ELEM: u32 = 2;
+const SHUFFLE_ELEM: u32 = 3;
+const PLAYLIST_ELEMS: [u32; 2] = [PLAY_ELEM, SHUFFLE_ELEM];
 const FIRST_CARD_ELEM: u32 = 0x1000;
 /// Elements at and above this belong to grid slots whose member is not held (a page not read yet,
 /// or evicted): slot `i` is `HOLE_ELEM_BASE + i`. Real member keys are interned below it.
@@ -111,6 +116,32 @@ const GRID_TOP: f32 = 520.0;
 /// height:475`), its copy centred in it.
 const STATUS_FRAME: Rect = Rect { x: MARGIN_X, y: 460.0, w: SCR_W - 2.0 * MARGIN_X, h: 475.0 };
 
+/// The playlist header's controls, in order: Play, then Shuffle, each a pill with its icon.
+fn playlist_label(elem: u32) -> &'static std::ffi::CStr {
+    if elem == SHUFFLE_ELEM { plx_os::i18n::msg::browse_playlist_shuffle_c() } else { plx_os::i18n::msg::browse_detail_play_c() }
+}
+
+fn playlist_icon(elem: u32) -> plx_ui::icons::Icon {
+    if elem == SHUFFLE_ELEM { plx_ui::icons::Icon::Shuffle } else { plx_ui::icons::Icon::Play }
+}
+
+/// Control `n`'s frame, `scroll` into the document: a row from the text column's left edge at the
+/// summary's cap top, each pill as wide as its icon and label and never under the design minimum.
+fn playlist_control_rect(n: usize, scroll: f32, measure: &dyn Measure) -> Rect {
+    let widths = PLAYLIST_ELEMS.map(|elem| plx_appkit::hero_layout::pill_w(measure, playlist_label(elem),
+        theme::size::BODY, true, None).max(plx_appkit::hero_layout::PW));
+    let x = COL_X + widths[..n].iter().map(|w| w + plx_appkit::hero_layout::CGAP).sum::<f32>();
+    Rect::new(x, HEADER_TOP + SUMMARY_DY - scroll, widths[n.min(1)], plx_appkit::hero_layout::CD)
+}
+
+/// A playlist's start for Shuffle: an item the page holds, picked from the frame clock, so the
+/// screen draws no randomness of its own and a test that fixes the tick fixes the pick. The server
+/// shuffles the rest of the queue around it (`route::request_play_playlist`).
+fn shuffle_index(loaded: usize, tick_ms: u32) -> usize {
+    if loaded == 0 { return 0; }
+    (u64::from(tick_ms).wrapping_mul(2_654_435_761) % loaded as u64) as usize
+}
+
 fn summary_view<'a>(summary: &'a str, measure: &'a dyn plx_machine::machine::Measure) -> TextView<'a> {
     TextView::new(summary, theme::size::BODY, theme::TEXT_READING)
         .with_measure(measure)
@@ -153,6 +184,13 @@ fn head_alpha(scroll: f32) -> f32 {
 /// The header's meta line — "N films · Collection" (the noun is the collection's own, the one its
 /// tile's caption uses: `fmt::collection_count`), or the kind alone ([`meta_key`]).
 fn meta_line(collection: &Collection) -> CString {
+    // A playlist reads as itself: its count alone ("14 items"), or "Playlist" before one is known.
+    if collection.id.is_playlist() {
+        return match meta_key(collection) {
+            (_, true, _) => plx_os::i18n::msg::browse_playlist_kind_c().to_owned(),
+            (count, false, _) => CString::new(plx_ui::fmt::collection_count(None, count)).unwrap_or_default(),
+        };
+    }
     match meta_key(collection) {
         (_, true, _) => plx_os::i18n::msg::browse_collection_kind_c().to_owned(),
         (count, false, _) => CString::new(plx_os::i18n::msg::browse_collection_meta(&plx_ui::fmt::collection_count(collection.subtype.as_deref(), count)))
@@ -572,7 +610,8 @@ impl Page {
         };
         Label::new(meta.as_ptr(), theme::size::LABEL, theme::TEXT_SECONDARY)
             .v(VAlign::CapTop).draw(p, Rect::new(COL_X, meta_y, TEXT_W, 0.0));
-        if collection.summary.is_empty() { return; }
+        // A playlist's Play and Shuffle stand where the summary would (`draw_playlist_controls`).
+        if collection.summary.is_empty() || collection.id.is_playlist() { return; }
         let view = summary_view(&collection.summary, measure);
         let h = view.measure_h(TEXT_W);
         let plate = Rect::new(COL_X - theme::space::SM, summary_y - theme::space::SM,
@@ -584,6 +623,27 @@ impl Page {
                     view.draw_more(p, COL_X, summary_y, TEXT_W, h, self.summary_marked(focused));
                 }
             });
+    }
+}
+
+impl Page {
+    /// Play and Shuffle, focused as the engine says, faded with the header as it scrolls away.
+    fn draw_playlist_controls(&self, p: Painter, focused: impl Fn(u32) -> bool, measure: &dyn Measure, scroll: f32) {
+        let alpha = head_alpha(scroll);
+        if alpha <= 0.0 { return; }
+        let p = p.alpha(alpha);
+        for (n, elem) in PLAYLIST_ELEMS.into_iter().enumerate() {
+            widgets::Button::new(playlist_label(elem).as_ptr(), theme::size::BODY, playlist_control_rect(n, scroll, measure))
+                .icon(playlist_icon(elem))
+                .focused(focused(elem))
+                .ground(widgets::ControlGround::Keyed)
+                .draw(&Env::inert(), p);
+        }
+    }
+
+    /// The header holds the playlist controls: a playlist whose header is on show.
+    fn has_controls(&self, collection: Option<&Collection>) -> bool {
+        self.id.is_playlist() && collection.is_some_and(|c| CollectionScreen::shows_head(c) && c.status != CollectionStatus::Unavailable)
     }
 }
 
@@ -628,7 +688,8 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
         let failed = collection.is_some_and(|c| c.status == CollectionStatus::Failed);
         // The sections are named for what they ARE (the accessibility ids: `head.0`, `items.card.<i>`,
         // `status.0`), not by position: the head or the status comes and goes with the data.
-        out.push(SectionSpec::new(Sec::Head, Kind::Custom { height: GRID_TOP, focusable: head && self.summary_more }, HEADER_GROUP).ranked(1).named("head"));
+        let controls = self.has_controls(collection);
+        out.push(SectionSpec::new(Sec::Head, Kind::Custom { height: GRID_TOP, focusable: controls || (head && self.summary_more) }, HEADER_GROUP).ranked(1).named("head"));
         out.push(SectionSpec::new(Sec::Items, Kind::Grid { spec: GridSpec::new(GRID_TOP, CONTENT_TOP) }, GRID_GROUP).named("items"));
         let retry = if failed {
             CollectionScreen::status_overlay(collection, cx.tick.ms, cx.measure).action_frame_measured(cx.measure)
@@ -655,7 +716,56 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
     }
 
     fn elem_of(&self, k: Sec) -> Option<u32> {
-        match k { Sec::Head => Some(HEADER_ELEM), Sec::Status => Some(RETRY_ELEM), Sec::Items => None }
+        match k {
+            Sec::Head if self.id.is_playlist() => Some(PLAY_ELEM),
+            Sec::Head => Some(HEADER_ELEM),
+            Sec::Status => Some(RETRY_ELEM),
+            Sec::Items => None,
+        }
+    }
+
+    /// A playlist's header is a row of two controls; every other header is one element.
+    fn plain_len(&self, k: Sec) -> usize {
+        match k {
+            Sec::Head if self.id.is_playlist() => PLAYLIST_ELEMS.len(),
+            _ => StackPage::<H>::elem_of(self, k).is_some() as usize,
+        }
+    }
+
+    fn plain_elem(&self, k: Sec, n: usize) -> Option<u32> {
+        match k {
+            Sec::Head if self.id.is_playlist() => PLAYLIST_ELEMS.get(n).copied(),
+            _ => if n == 0 { StackPage::<H>::elem_of(self, k) } else { None },
+        }
+    }
+
+    fn plain_name(&self, k: Sec, n: usize) -> Option<&'static str> {
+        match (k, n) {
+            (Sec::Head, 0) if self.id.is_playlist() => Some("play"),
+            (Sec::Head, 1) if self.id.is_playlist() => Some("shuffle"),
+            _ => None,
+        }
+    }
+
+    /// Play and Shuffle start the playlist, so they carry its ratingKey as their subject: a
+    /// by-id press names the playlist it read (`tools/a11y.py`'s subject-bearing ids).
+    fn plain_a11y<'a>(&'a self, _cx: &Cx<'_, H>, k: Sec, _n: usize, a11y: plx_ui::a11y::A11y<'a>) -> plx_ui::a11y::A11y<'a> {
+        if k == Sec::Head && self.id.is_playlist() { a11y.with_subject(self.id.rk.as_str()) } else { a11y }
+    }
+
+    fn plain_step(&self, k: Sec, at: usize, dir: Dir) -> Option<usize> {
+        match (k, dir) {
+            (Sec::Head, Dir::Left) if self.id.is_playlist() => at.checked_sub(1),
+            (Sec::Head, Dir::Right) if self.id.is_playlist() => (at + 1 < PLAYLIST_ELEMS.len()).then_some(at + 1),
+            _ => None,
+        }
+    }
+
+    fn element_rect(&self, cx: &Cx<'_, H>, k: Sec, n: usize, section: Rect) -> Rect {
+        match k {
+            Sec::Head if self.id.is_playlist() => playlist_control_rect(n, -section.y, cx.measure),
+            _ => StackPage::<H>::focus_rect(self, cx, k, section),
+        }
     }
 
     fn card_has_menu(&self, cx: &Cx<'_, H>, _k: Sec, elem: &u32) -> bool {
@@ -674,6 +784,11 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
 
     fn plain_group(&self, _cx: &Cx<'_, H>, k: Sec, id: GroupId, extent: Rect) -> GroupSpec {
         let (reachable, edge) = match k {
+            Sec::Head if self.id.is_playlist() => {
+                return GroupSpec { id, kind: GroupKind::Row { wrap: false }, seat: Seat::First, reachable: AxisMask::BOTH,
+                    edge: [EdgeRule::Stop, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop], extent,
+                    len: PLAYLIST_ELEMS.len(), elem: ElemKind::Control };
+            }
             Sec::Head => (AxisMask::VERTICAL, [EdgeRule::Stop, EdgeRule::Geometric, EdgeRule::Stop, EdgeRule::Stop]),
             Sec::Items | Sec::Status => (AxisMask::BOTH, [EdgeRule::Stop; 4]),
         };
@@ -687,6 +802,9 @@ impl<H: ContentLike + CollectionLike> StackPage<H> for Page {
         match k {
             Sec::Head => if let Some(collection) = collection.filter(|c| CollectionScreen::shows_head(c)) {
                 self.draw_header(p, collection, on(HEADER_ELEM), H::back_to(f.cx).as_deref(), f.measure, scroll);
+                if self.has_controls(Some(collection)) {
+                    self.draw_playlist_controls(p, &on, f.measure, scroll);
+                }
             },
             Sec::Status => if collection.is_none_or(|c| c.status != CollectionStatus::Ready) {
                 let overlay = CollectionScreen::status_overlay(collection, f.cx.tick.ms, f.measure).focused(on(RETRY_ELEM));
@@ -909,6 +1027,16 @@ impl CollectionScreen {
         }
     }
 
+    /// Start `item` as an item of this page's playlist: the app performs the play
+    /// (`PlayIntent::Playlist`), from the item's start, and the queue it builds is the playlist's.
+    fn play_playlist<H: ContentLike + CollectionLike>(&mut self, item: PmsMovie, shuffle: bool, fx: &mut Effects<'_, H>) {
+        fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Play {
+            play: super::registry::PlayIntent::Playlist { item, playlist: self.page.id.rk.clone(), shuffle },
+            resume_ns: 0,
+        })));
+        fx.invalidate(Provenance::Input);
+    }
+
     /// OK on the header: the summary read in full, behind the `MORE` mark. Person's gate — the
     /// sheet is offered exactly when the mark is drawn, and both read `summary_more`.
     fn activate_header<H: ContentLike + CollectionLike>(&mut self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
@@ -1025,10 +1153,22 @@ impl<H: ContentLike + CollectionLike> Machine<H> for CollectionScreen {
             ScreenEvent::Activate(elem) if *elem == HEADER_ELEM => {
                 self.activate_header(cx, fx); Handled::Yes
             }
+            ScreenEvent::Activate(elem) if PLAYLIST_ELEMS.contains(elem) && self.page.id.is_playlist() => {
+                let shuffle = *elem == SHUFFLE_ELEM;
+                let start = self.collection(cx).and_then(|c| {
+                    let loaded = c.shown();
+                    c.item(if shuffle { shuffle_index(loaded, cx.tick.ms) } else { 0 })
+                });
+                if let Some(item) = start.cloned() { self.play_playlist(item, shuffle, fx); }
+                Handled::Yes
+            }
             ScreenEvent::PressCommit(_) => {
                 if let Some(CardEvent::Activate(elem)) = card {
                     let key = plx_machine::machine::FocusKey { entry: self.entry(), elem };
-                    if let Some(item) = self.focused_item(Some(key), cx) {
+                    if self.page.id.is_playlist() {
+                        // OK on a playlist's item starts the playlist from it.
+                        if let Some(item) = self.focused_item(Some(key), cx).cloned() { self.play_playlist(item, false, fx); }
+                    } else if let Some(item) = self.focused_item(Some(key), cx) {
                         fx.push(plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(
                             ContentArg::Detail { sid: item.sid, rk: item.rk.clone() }))));
                     }
@@ -1163,6 +1303,80 @@ mod tests {
         step(&mut screen, ScreenEvent::Tick(Tick { ms: 16, dt_us: 16_667 }), &cx(store.view(), None));
         (store, screen)
     }
+    /// A playlist page holding three items, `a`, `b` and `c` in playlist order.
+    fn seeded_playlist() -> (plx_data::stores::collection::CollectionStore, CollectionScreen) {
+        let playlist = CollectionRef::playlist(plx_plex::plex::ServerId::UNSET, "8812", "Road trip");
+        let mut store = plx_data::stores::collection::CollectionStore::default();
+        store.run(CollectionCmd::Open { target: CollectionTarget { id: playlist.clone(), want: PAGE_SIZE } }, &plx_plex::plex::ClientKeys::default());
+        store.install_for_test(vec![item("a"), item("b"), item("c")], CollectionStatus::Ready);
+        let mut screen = CollectionScreen::new(EntryId(9), playlist);
+        screen.page.sync(store.view().current().unwrap(), &FixtureMeasure);
+        step(&mut screen, ScreenEvent::Tick(Tick { ms: 16, dt_us: 16_667 }), &cx(store.view(), None));
+        (store, screen)
+    }
+
+    /// The playlist play a step asked for: the item, the playlist and the shuffle flag.
+    fn playlist_play(out: &[plx_machine::machine::Stamped<CollectionHost>]) -> Option<(String, String, bool)> {
+        out.iter().find_map(|e| match &e.fx {
+            plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Play {
+                play: crate::registry::PlayIntent::Playlist { item, playlist, shuffle }, resume_ns: 0 })) =>
+                Some((item.rk.clone(), playlist.clone(), *shuffle)),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_playlists_play_starts_its_first_item_in_order() {
+        let (store, mut screen) = seeded_playlist();
+        let out = step(&mut screen, ScreenEvent::Activate(PLAY_ELEM), &cx(store.view(), None));
+        assert_eq!(playlist_play(&out), Some(("a".into(), "8812".into(), false)));
+    }
+
+    #[test]
+    fn a_playlists_shuffle_starts_an_item_it_holds_and_asks_the_server_to_shuffle() {
+        let (store, mut screen) = seeded_playlist();
+        let out = step(&mut screen, ScreenEvent::Activate(SHUFFLE_ELEM), &cx(store.view(), None));
+        let (rk, playlist, shuffle) = playlist_play(&out).expect("Shuffle plays");
+        assert!(["a", "b", "c"].contains(&rk.as_str()), "the start is one of the playlist's items: {rk}");
+        assert_eq!((playlist.as_str(), shuffle), ("8812", true));
+        assert_eq!(shuffle_index(3, 0), 0);
+        assert!((0..50).all(|ms| shuffle_index(3, ms) < 3), "the pick is always an item the page holds");
+        assert_eq!(shuffle_index(0, 7), 0, "an empty page picks nothing out of range");
+    }
+
+    #[test]
+    fn ok_on_a_playlists_item_starts_the_playlist_from_that_item() {
+        let (store, mut screen) = seeded_playlist();
+        let key = screen.key_at(store.view().current().unwrap(), 1);
+        let out = step(&mut screen, ScreenEvent::PressCommit(plx_machine::machine::PressId(1)), &cx(store.view(), Some(key)));
+        assert_eq!(playlist_play(&out), Some(("b".into(), "8812".into(), false)));
+        assert!(!out.iter().any(|e| matches!(&e.fx, plx_machine::machine::Fx::App(AppFx::Content(ContentReq::Push(_))))),
+            "a playlist item plays; it does not open its Detail page");
+    }
+
+    #[test]
+    fn a_collection_keeps_its_one_header_element_and_no_playlist_controls() {
+        let (store, mut screen) = seeded();
+        let out = step(&mut screen, ScreenEvent::Activate(PLAY_ELEM), &cx(store.view(), None));
+        assert_eq!(playlist_play(&out), None, "Play is a playlist's control only");
+        assert_eq!(StackPage::<CollectionHost>::plain_len(&screen.page, Sec::Head), 1);
+        let (_, playlist) = seeded_playlist();
+        assert_eq!(StackPage::<CollectionHost>::plain_elem(&playlist.page, Sec::Head, 0), Some(PLAY_ELEM));
+        assert_eq!(StackPage::<CollectionHost>::plain_elem(&playlist.page, Sec::Head, 1), Some(SHUFFLE_ELEM));
+        assert_eq!(StackPage::<CollectionHost>::plain_step(&playlist.page, Sec::Head, 0, Dir::Right), Some(1));
+        assert_eq!(StackPage::<CollectionHost>::plain_step(&playlist.page, Sec::Head, 1, Dir::Right), None);
+    }
+
+    #[test]
+    fn the_playlist_controls_sit_side_by_side_where_the_summary_would() {
+        let play = playlist_control_rect(0, 0.0, &FixtureMeasure);
+        let shuffle = playlist_control_rect(1, 0.0, &FixtureMeasure);
+        assert_eq!((play.x, play.y), (COL_X, HEADER_TOP + SUMMARY_DY));
+        assert_eq!(shuffle.y, play.y);
+        assert!(shuffle.x >= play.x + play.w, "Shuffle stands right of Play, never over it");
+        assert!(play.y + play.h < ITEMS_HEADING_Y, "the controls clear the grid's heading");
+    }
+
     pub(super) fn cx<'a>(view: plx_data::collection::CollectionView<'a>, focus: Option<plx_machine::machine::FocusKey<u32>>) -> Cx<'a, CollectionHost> {
         Cx { views: view, tick: Tick::default(), measure: &FixtureMeasure,
             modal: Default::default(), page_image: Default::default(), hold_hint: Default::default(),

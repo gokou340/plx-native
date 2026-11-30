@@ -3917,6 +3917,23 @@ class MockPms:
             size = max(0, int(q.get(size_key, headers.get(size_key, len(rows) - start))))
             return rows[start:start + size], {"totalSize": len(rows), "offset": start}
 
+        def playlists():
+            """The mock's video playlists, built from its own library so every item is playable:
+            `Mock movie night` (the first four films, in key order) and `Mock mixed` (two films, then
+            the first two episodes). Read-only, as the app's use of them is; keyed 930001 and 930002,
+            clear of every library ratingKey."""
+            items = sorted(lib.items.values(), key=lambda it: int(it["ratingKey"]))
+            movies = [it for it in items if it.get("type") == "movie"]
+            episodes = [it for it in items if it.get("type") == "episode"]
+            lists = {930001: ("Mock movie night", movies[:4]), 930002: ("Mock mixed", movies[4:6] + episodes[:2])}
+            return {rk: (title, rows) for rk, (title, rows) in lists.items() if rows}
+
+        def playlist_row(rk, title, rows):
+            return {"ratingKey": str(rk), "key": f"/playlists/{rk}/items", "type": "playlist", "title": title,
+                    "playlistType": "video", "smart": False, "leafCount": len(rows),
+                    "duration": sum(int(r.get("duration", 0) or 0) for r in rows),
+                    "composite": f"/playlists/{rk}/composite/1700000000", "updatedAt": 1700000000}
+
         write_path = (p in ("/:/timeline", "/:/scrobble", "/:/unscrobble", "/:/progress",
                             "/actions/removeFromContinueWatching", "/status/sessions/close",
                             "/video/:/transcode/universal/stop", "/playQueues")
@@ -4126,6 +4143,28 @@ class MockPms:
                 png = flat_png(q.get("width", 250), q.get("height", 375), colour_for(p))
                 return (200, "image/png", png)
             return j(self.container())
+        if segs[:1] == ["playlists"] and method in ("GET", "HEAD"):
+            known = playlists()
+            if len(segs) == 1:
+                # Only video playlists exist here; another type lists nothing, as PMS would.
+                wanted = q.get("playlistType", "video") == "video"
+                rows = [playlist_row(rk, t, r) for rk, (t, r) in sorted(known.items())] if wanted else []
+                page, extra = paged(rows)
+                return j(self.container(Metadata=page, **extra))
+            rk = int(segs[1]) if segs[1].isdigit() else -1
+            if rk not in known:
+                return j(self.container(), 404)
+            title, rows = known[rk]
+            if len(segs) == 2:
+                return j(self.container(Metadata=[playlist_row(rk, title, rows)]))
+            if len(segs) == 3 and segs[2] == "items":
+                listed = [dict(r, playlistItemID=n) for n, r in enumerate(rows, start=1)]
+                page, extra = paged(listed)
+                return j(self.container(Metadata=page, **extra))
+            if len(segs) >= 3 and segs[2] == "composite":
+                png = flat_png(q.get("width", 250), q.get("height", 375), colour_for(p))
+                return (200, "image/png", png)
+            return j(self.container(), 404)
         if len(segs) == 4 and segs[:2] == ["library", "collections"] \
                 and segs[3] == "children":
             rk = int(segs[2]) if segs[2].isdigit() else -1
@@ -4276,6 +4315,29 @@ class MockPms:
                         it["viewOffset"] = int(t)
                         it["lastViewedAt"] = int(time.time())
             return j(self.container())
+        if p == "/playQueues" and (q.get("playlistID", "").isdigit() or "/playlists/" in q.get("uri", "")):
+            # A playlist's queue (`playlistID`, or its items as the `uri`): the playlist's rows in
+            # order, the `key` selected when it names one of them, the rest shuffled (seeded, so a run
+            # is repeatable) when `shuffle=1`.
+            ident = q.get("playlistID") or q.get("uri", "").split("/playlists/", 1)[1].split("/", 1)[0]
+            known = playlists()
+            rows = list(known.get(int(ident), ("", []))[1]) if ident.isdigit() else []
+            if not rows:
+                return j(self.container(), 404)
+            key_rk = q.get("key", "").rsplit("/", 1)[-1]
+            first = next((r for r in rows if str(r["ratingKey"]) == key_rk), rows[0])
+            if q.get("shuffle") == "1":
+                rest = [r for r in rows if r is not first]
+                random.Random(int(ident)).shuffle(rest)
+                rows = [first] + rest
+            queue = [dict(x, playQueueItemID=n) for n, x in enumerate(rows, start=1)]
+            selected = next(n for n, r in enumerate(rows) if r is first)
+            with self.lock:
+                self.play_queues[1] = queue
+                self.play_queue_selected[1] = selected + 1
+            return j(self.container(Metadata=queue, playQueueID=1, playQueueSelectedItemID=selected + 1,
+                                    playQueueSelectedItemOffset=selected, playQueueTotalCount=len(queue),
+                                    playQueueVersion=1))
         if p == "/playQueues":
             uri = q.get("uri", "")
             rk = uri.rsplit("/", 1)[-1]
