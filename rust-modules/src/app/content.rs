@@ -872,8 +872,11 @@ fn home_command(app: &mut ScreenCommandApp<'_, '_>, source: MachineId, request: 
     let MachineId::Instance(instance) = source else { return AppCommandOutcome::Refused };
     let Some(entry) = app.pages.nav.entry_of_instance(instance) else { return AppCommandOutcome::RetiredSender };
     let from_live = app.route() == AppArg::LiveTv;
+    // The strip's peers of Home (Live TV, Playlists) send their tab and chip presses as Home's
+    // requests; every other Home request stays Home's own.
+    let from_peer = from_live || app.route() == AppArg::Playlists;
     if !holds_input(app.pages, entry) || (app.route() != AppArg::Home
-        && !(from_live && matches!(request, HomeReq::Tab(_) | HomeReq::Account))) {
+        && !(from_peer && matches!(request, HomeReq::Tab(_) | HomeReq::Account))) {
         return AppCommandOutcome::Refused;
     }
     match request {
@@ -887,7 +890,7 @@ fn home_command(app: &mut ScreenCommandApp<'_, '_>, source: MachineId, request: 
             match tab {
                 HomeTab::Home => {
                     bridge::nav_cancel(app.pages);
-                    bridge::nav_home_pill(app.pages, app.bridge, from_live.then_some(ret));
+                    bridge::nav_home_pill(app.pages, app.bridge, from_peer.then_some(ret));
                 }
                 HomeTab::LiveTv if from_live => {}
                 other => bridge::nav_tab(app.pages, app.bridge, other, None, Some(ret)),

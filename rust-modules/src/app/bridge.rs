@@ -5946,6 +5946,9 @@ mod consent_owner_tests;
 #[cfg(all(test, feature = "sim", feature = "play-feed"))]
 #[path = "livetv_routing_tests.rs"]
 mod livetv_routing_tests;
+#[cfg(all(test, feature = "sim"))]
+#[path = "playlists_routing_tests.rs"]
+mod playlists_routing_tests;
 #[cfg(test)]
 #[path = "session_worker_adapter_tests.rs"]
 mod session_worker_adapter_tests;
