@@ -1,0 +1,88 @@
+# Builds Lee's personal PlxNative with the Playlists tab and publishes the installable .ipk as a
+# GitHub Release on this fork.
+#
+# How it works: the Playlists change lives on the `playlists` branch (main stays a clean mirror of
+# upstream). Every push to `playlists` starts this workflow, which the same armv7 cross-build and `make ipk FLAVOR=debug` steps as upstream's ci.yml
+# `cross-build` job. The result is `com.beb.plxnative.debug_*.ipk`, which installs BESIDE the
+# regular PlxNative rather than over it. It can also be started by hand from the Actions tab.
+name: Playlists build (.ipk)
+
+on:
+  push:
+    branches: [playlists]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: playlists-ipk
+  cancel-in-progress: true
+
+jobs:
+  ipk:
+    name: armv7 build + package (Playlists)
+    # The webOS NDK has no x86_64 Linux build: this must be arm64 Linux (see upstream ci.yml).
+    runs-on: ubuntu-24.04-arm
+    # A cold run builds FFmpeg from source; later runs hit the caches.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned Rust and the armv7 target
+        uses: ./.github/actions/rust-toolchain
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust-modules
+          key: armv7-playlists
+
+      - name: Cache the pinned downloads
+        uses: ./.github/actions/deps-cache
+
+      - id: ndk
+        uses: ./.github/actions/webos-ndk
+
+      - name: Cache the bundled FFmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/plxnative/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ci/build-ffmpeg.sh', 'ci/deps.py', 'ci/dependencies.json', 'ci/arm-cc.py', 'ci/check-link-evidence.py', 'ci/stage-link-evidence.py', '.github/actions/webos-ndk/action.yml') }}
+
+      - name: Build
+        run: make WEBOS_SDK='${{ steps.ndk.outputs.sdk-dir }}' -j"$(nproc)"
+
+      - name: Package
+        run: make ipk FLAVOR=debug WEBOS_SDK='${{ steps.ndk.outputs.sdk-dir }}'
+
+      - name: Packaging assertions
+        env:
+          REQUIRE_PACKAGE: "1"
+        run: python3 ci/check-package.py
+
+      - name: webosbrew compatibility check
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          debs=$(python3 ci/deps.py fetch webosbrew-toolbox --asset fw-symbols --asset ipk-verify)
+          sudo apt-get install -y $debs
+          webosbrew-ipk-verify --details --format markdown \
+            --fw-releases '>=4.0' pkg/*.ipk | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plxnative-playlists-${{ github.run_number }}
+          path: pkg/*.ipk
+          if-no-files-found: error
+
+      - name: Publish the .ipk as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="playlists-build-${{ github.run_number }}"
+          gh release create "$tag" pkg/*.ipk \
+            --target "${{ github.sha }}" \
+            --title "PlxNative + Playlists (build ${{ github.run_number }})" \
+            --notes "Debug build with the Playlists tab, from playlists branch commit $(git rev-parse --short HEAD). Installs beside the regular PlxNative (app id com.beb.plxnative.debug)."
