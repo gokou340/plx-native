@@ -1037,6 +1037,17 @@ impl CollectionScreen {
         fx.invalidate(Provenance::Input);
     }
 
+    /// Play (`PLAY_ELEM`) starts the playlist's first item in order; Shuffle (`SHUFFLE_ELEM`)
+    /// starts one of the loaded items and asks the server to shuffle the rest around it.
+    fn press_playlist_control<H: ContentLike + CollectionLike>(&mut self, elem: u32, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
+        let shuffle = elem == SHUFFLE_ELEM;
+        let start = self.collection(cx).and_then(|c| {
+            let loaded = c.shown();
+            c.item(if shuffle { shuffle_index(loaded, cx.tick.ms) } else { 0 })
+        });
+        if let Some(item) = start.cloned() { self.play_playlist(item, shuffle, fx); }
+    }
+
     /// OK on the header: the summary read in full, behind the `MORE` mark. Person's gate — the
     /// sheet is offered exactly when the mark is drawn, and both read `summary_more`.
     fn activate_header<H: ContentLike + CollectionLike>(&mut self, cx: &Cx<'_, H>, fx: &mut Effects<'_, H>) {
@@ -1154,16 +1165,17 @@ impl<H: ContentLike + CollectionLike> Machine<H> for CollectionScreen {
                 self.activate_header(cx, fx); Handled::Yes
             }
             ScreenEvent::Activate(elem) if PLAYLIST_ELEMS.contains(elem) && self.page.id.is_playlist() => {
-                let shuffle = *elem == SHUFFLE_ELEM;
-                let start = self.collection(cx).and_then(|c| {
-                    let loaded = c.shown();
-                    c.item(if shuffle { shuffle_index(loaded, cx.tick.ms) } else { 0 })
-                });
-                if let Some(item) = start.cloned() { self.play_playlist(item, shuffle, fx); }
-                Handled::Yes
+                self.press_playlist_control(*elem, cx, fx); Handled::Yes
             }
             ScreenEvent::PressCommit(_) => {
-                if let Some(CardEvent::Activate(elem)) = card {
+                // Play and Shuffle are a `Control` row: OK arms a press, which commits here with
+                // no card event, on the focused control (as Catalog's and the Watchlist's do).
+                let control = cx.focus.current
+                    .filter(|key| key.entry == self.entry() && PLAYLIST_ELEMS.contains(&key.elem))
+                    .filter(|_| self.page.id.is_playlist() && card.is_none());
+                if let Some(key) = control {
+                    self.press_playlist_control(key.elem, cx, fx);
+                } else if let Some(CardEvent::Activate(elem)) = card {
                     let key = plx_machine::machine::FocusKey { entry: self.entry(), elem };
                     if self.page.id.is_playlist() {
                         // OK on a playlist's item starts the playlist from it.
@@ -1342,6 +1354,22 @@ mod tests {
         assert_eq!(shuffle_index(3, 0), 0);
         assert!((0..50).all(|ms| shuffle_index(3, ms) < 3), "the pick is always an item the page holds");
         assert_eq!(shuffle_index(0, 7), 0, "an empty page picks nothing out of range");
+    }
+
+    /// The Play/Shuffle row is a `Control` group, so OK on it reaches the page as an armed press's
+    /// `PressCommit` (no card event), never as a bare `Activate`. Lee's first build ignored that
+    /// commit, and both controls did nothing on the TV.
+    #[test]
+    fn ok_on_play_or_shuffle_commits_the_press_and_plays_the_playlist() {
+        let (store, mut screen) = seeded_playlist();
+        let commit = || ScreenEvent::PressCommit(plx_machine::machine::PressId(1));
+        let play = plx_machine::machine::FocusKey { entry: screen.entry(), elem: PLAY_ELEM };
+        let out = step(&mut screen, commit(), &cx(store.view(), Some(play)));
+        assert_eq!(playlist_play(&out), Some(("a".into(), "8812".into(), false)), "Play starts the first item");
+        let shuffle = plx_machine::machine::FocusKey { entry: screen.entry(), elem: SHUFFLE_ELEM };
+        let out = step(&mut screen, commit(), &cx(store.view(), Some(shuffle)));
+        let (_, playlist, shuffled) = playlist_play(&out).expect("Shuffle plays");
+        assert_eq!((playlist.as_str(), shuffled), ("8812", true));
     }
 
     #[test]
