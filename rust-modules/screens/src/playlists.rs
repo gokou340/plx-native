@@ -253,6 +253,20 @@ impl PlaylistsScreen {
         fx.invalidate(Provenance::Input);
     }
 
+    /// A non-card element pressed, by the pointer (`Activate`) or the remote (`PressCommit`):
+    /// Try again, the strip's pills and the chip.
+    fn activate<H: PlaylistsLike>(elem: u32, fx: &mut Effects<'_, H>) -> Handled {
+        if elem == RETRY_ELEM {
+            Self::store(PlaylistsCmd::Retry, fx);
+            return Handled::Yes;
+        }
+        match Self::strip_press(elem) {
+            Some(Some(out)) => { Self::route(out, fx); Handled::Yes }
+            Some(None) => Handled::Yes,
+            None => Handled::No,
+        }
+    }
+
     /// A press on the shared strip: the other tabs and the chip are requests; the playlist mark is
     /// the page the reader is already on.
     fn strip_press(elem: u32) -> Option<Option<HomeReq>> {
@@ -322,21 +336,17 @@ impl<H: PlaylistsLike> Machine<H> for PlaylistsScreen {
                 Handled::Yes
             }
             ScreenEvent::Uncover => { fx.invalidate(Provenance::Nav); Handled::Yes }
-            ScreenEvent::Activate(elem) if *elem == RETRY_ELEM => {
-                Self::store(PlaylistsCmd::Retry, fx);
-                Handled::Yes
-            }
-            ScreenEvent::Activate(elem) => match Self::strip_press(*elem) {
-                Some(Some(out)) => { Self::route(out, fx); Handled::Yes }
-                Some(None) => Handled::Yes,
-                None => Handled::No,
-            },
+            ScreenEvent::Activate(elem) => Self::activate(*elem, fx),
             ScreenEvent::PressCommit(_) => {
                 if let Some(CardEvent::Activate(elem)) = card {
                     if let Some(playlist) = self.page.card_of(elem) {
                         fx.push(Fx::App(AppFx::Content(ContentReq::Push(ContentArg::Collection(playlist.link())))));
                         fx.invalidate(Provenance::Input);
                     }
+                } else if let Some(key) = cx.focus.current.filter(|key| key.entry == self.page.entry) {
+                    // The remote's OK on a strip pill, the chip or Try again: an armed press on a
+                    // non-card element commits here (Live TV's and the Watchlist's rule).
+                    Self::activate(key.elem, fx);
                 }
                 Handled::Yes
             }
@@ -497,6 +507,28 @@ pub(crate) mod tests {
         assert_eq!(PlaylistsScreen::strip_press(TAB_KEY_WATCHLIST), Some(Some(HomeReq::Tab(HomeTab::Watchlist))));
         assert_eq!(PlaylistsScreen::strip_press(TAB_KEY_PLAYLISTS), Some(None));
         assert_eq!(PlaylistsScreen::strip_press(FIRST_CARD_ELEM), None);
+    }
+
+    /// The remote's OK on a strip pill (or on Try again) reaches the page as an armed press's
+    /// `PressCommit` with no card event, as Live TV's and the Watchlist's do. The first build only
+    /// answered a bare `Activate`, so from the Playlists tab no other tab could be opened.
+    #[test]
+    fn ok_on_a_strip_pill_or_try_again_commits_the_press() {
+        use plx_ui::widgets::{TAB_KEY_HOME, TAB_KEY_MOVIES};
+        let commit = || ScreenEvent::PressCommit(plx_machine::machine::PressId(1));
+        let routed = |out: &[plx_machine::machine::Stamped<PlaylistsHost>]| out.iter().find_map(|e| match &e.fx {
+            Fx::App(AppFx::Home(req)) => Some(req.clone()),
+            _ => None,
+        });
+        let mut h = Harness::new(3, PlaylistsStatus::Ready);
+        for (elem, tab) in [(TAB_KEY_HOME, HomeTab::Home), (TAB_KEY_MOVIES, HomeTab::Movies)] {
+            h.focus = Some(FocusKey { entry: ENTRY, elem });
+            assert_eq!(routed(&h.step(commit())), Some(HomeReq::Tab(tab)));
+        }
+        let mut failed = Harness::new(0, PlaylistsStatus::Failed);
+        failed.focus = Some(FocusKey { entry: ENTRY, elem: RETRY_ELEM });
+        let out = failed.step(commit());
+        assert!(out.iter().any(|e| matches!(&e.fx, Fx::App(AppFx::Store(StoreId::Playlists, StoreCmd::Playlists(PlaylistsCmd::Retry))))));
     }
 
     #[test]

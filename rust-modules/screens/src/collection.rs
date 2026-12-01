@@ -1372,6 +1372,20 @@ mod tests {
         assert_eq!((playlist.as_str(), shuffled), ("8812", true));
     }
 
+    /// The dispatcher drops a committed press unless the page answers its focused key unchanged
+    /// from `reconcile` and places it as drawn (`dispatch.rs`, `Delivery::Press`).
+    #[test]
+    fn the_dispatcher_can_deliver_a_press_on_play_and_shuffle() {
+        let (store, screen) = seeded_playlist();
+        for elem in PLAYLIST_ELEMS {
+            let key = plx_machine::machine::FocusKey { entry: screen.entry(), elem };
+            let cx = cx(store.view(), Some(key));
+            assert_eq!(Focusable::<CollectionHost>::reconcile(&screen, key, &cx), key, "reconcile keeps {elem}");
+            assert!(Focusable::<CollectionHost>::place(&screen, &elem, &cx, plx_ui::screen::At::Drawn).is_some(),
+                "{elem} is placed as drawn");
+        }
+    }
+
     #[test]
     fn ok_on_a_playlists_item_starts_the_playlist_from_that_item() {
         let (store, mut screen) = seeded_playlist();
